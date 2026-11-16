@@ -333,7 +333,7 @@ fun AuthScreen(
                         .fillMaxWidth()
                         .height(50.dp),
                 border =
-                    ButtonDefaults.outlinedButtonBorder.copy(
+                    ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
                         brush =
                             androidx.compose.ui.graphics
                                 .SolidColor(DarkBorder),
