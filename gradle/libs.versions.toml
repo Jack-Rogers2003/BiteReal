@@ -41,7 +41,7 @@ firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.r
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth-ktx" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore-ktx" }
 firebase-storage = { group = "com.google.firebase", name = "firebase-storage-ktx" }
-play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version = "21.3.0" }
+play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version = "22.0.0" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
