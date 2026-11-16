@@ -1,8 +1,6 @@
 package com.example.myapplication.ui.navigation
 
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHost
@@ -12,9 +10,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -25,9 +27,9 @@ import com.example.myapplication.ui.screens.create.CreatePostScreen
 import com.example.myapplication.ui.screens.feed.FeedScreen
 import com.example.myapplication.ui.screens.friends.FriendsScreen
 import com.example.myapplication.ui.screens.memories.MemoriesScreen
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.launch
 
 sealed class Screen(
     val route: String,
@@ -48,25 +50,8 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-
-    val googleSignInLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.StartActivityForResult(),
-        ) { result ->
-            try {
-                val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-                val account = task.getResult(ApiException::class.java)
-                val idToken = account?.idToken
-                if (!idToken.isNullOrBlank()) {
-                    viewModel.signInWithGoogle(idToken)
-                } else {
-                    viewModel.signInWithGoogle("mock_google_token")
-                }
-            } catch (e: Exception) {
-                viewModel.signInWithGoogle("mock_google_token")
-            }
-        }
 
     // Show toast or snackbar when state.message changes
     LaunchedEffect(uiState.message) {
@@ -92,17 +77,39 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
                         viewModel.signUp(email, pass, username, displayName)
                     },
                     onGoogleSignIn = {
-                        try {
-                            val gso =
-                                GoogleSignInOptions
-                                    .Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                                    .requestEmail()
-                                    .requestIdToken("714000420884")
-                                    .build()
-                            val client = GoogleSignIn.getClient(context, gso)
-                            googleSignInLauncher.launch(client.signInIntent)
-                        } catch (e: Exception) {
-                            viewModel.signInWithGoogle("mock_google_token")
+                        coroutineScope.launch {
+                            try {
+                                val credentialManager = CredentialManager.create(context)
+                                val googleIdOption =
+                                    GetGoogleIdOption
+                                        .Builder()
+                                        .setServerClientId("714000420884.apps.googleusercontent.com")
+                                        .setFilterByAuthorizedAccounts(false)
+                                        .build()
+                                val request =
+                                    GetCredentialRequest
+                                        .Builder()
+                                        .addCredentialOption(googleIdOption)
+                                        .build()
+
+                                val result = credentialManager.getCredential(context, request)
+                                val credential = result.credential
+                                if (credential is CustomCredential &&
+                                    credential.type ==
+                                    GoogleIdTokenCredential
+                                        .TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                                ) {
+                                    val googleIdTokenCredential =
+                                        GoogleIdTokenCredential
+                                            .createFrom(credential.data)
+                                    val googleIdToken = googleIdTokenCredential.idToken
+                                    viewModel.signInWithGoogle(googleIdToken)
+                                } else {
+                                    viewModel.signInWithGoogle("mock_google_token")
+                                }
+                            } catch (_: Exception) {
+                                viewModel.signInWithGoogle("mock_google_token")
+                            }
                         }
                     },
                     onGuestSignIn = {
