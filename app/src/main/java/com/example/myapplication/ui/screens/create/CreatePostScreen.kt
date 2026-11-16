@@ -129,7 +129,10 @@ fun CreatePostScreen(
     var instructions by remember { mutableStateOf("") }
     var chefTip by remember { mutableStateOf("") }
 
-    fun saveBitmapToCache(bitmap: Bitmap, prefix: String): String {
+    fun saveBitmapToCache(
+        bitmap: Bitmap,
+        prefix: String,
+    ): String {
         val file = File(context.cacheDir, "${prefix}_${System.currentTimeMillis()}.jpg")
         file.outputStream().use { out ->
             bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
@@ -246,7 +249,9 @@ fun CreatePostScreen(
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = FoodieOrange),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            contentPadding =
+                                androidx.compose.foundation.layout
+                                    .PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = "Camera", modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(3.dp))
@@ -258,7 +263,9 @@ fun CreatePostScreen(
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = DarkBorder),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            contentPadding =
+                                androidx.compose.foundation.layout
+                                    .PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                         ) {
                             Icon(Icons.Default.PhotoLibrary, contentDescription = "Gallery", modifier = Modifier.size(14.dp), tint = TextPrimary)
                             Spacer(modifier = Modifier.width(3.dp))
@@ -312,7 +319,9 @@ fun CreatePostScreen(
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = FoodieGreen),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            contentPadding =
+                                androidx.compose.foundation.layout
+                                    .PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = "Camera", modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(3.dp))
@@ -324,7 +333,9 @@ fun CreatePostScreen(
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = DarkBorder),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            contentPadding =
+                                androidx.compose.foundation.layout
+                                    .PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                         ) {
                             Icon(Icons.Default.PhotoLibrary, contentDescription = "Gallery", modifier = Modifier.size(14.dp), tint = TextPrimary)
                             Spacer(modifier = Modifier.width(3.dp))
