@@ -14,7 +14,7 @@ coilCompose = "2.7.0"
 materialIconsExtended = "1.7.5"
 googleServices = "4.4.2"
 firebaseBom = "33.9.0"
-spotless = "7.0.2"
+spotless = "8.11.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
