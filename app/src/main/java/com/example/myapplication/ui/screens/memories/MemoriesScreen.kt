@@ -306,7 +306,7 @@ fun CalendarGrid(
                                 ).clickable(enabled = hasPost) { onDayClick(day) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (hasPost && day.post?.foodImageUrl?.isNotBlank() == true) {
+                        if (hasPost && day.post.foodImageUrl.isNotBlank() == true) {
                             AsyncImage(
                                 model = day.post.foodImageUrl,
                                 contentDescription = null,

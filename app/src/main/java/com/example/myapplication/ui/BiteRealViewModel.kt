@@ -62,31 +62,31 @@ class BiteRealViewModel(
 
         viewModelScope.launch {
             repository.feedPosts.collect { posts ->
-                _uiState.update { it.copy(feedPosts = posts ?: emptyList()) }
+                _uiState.update { it.copy(feedPosts = posts) }
             }
         }
 
         viewModelScope.launch {
             repository.discoveryPosts.collect { discPosts ->
-                _uiState.update { it.copy(discoveryPosts = discPosts ?: emptyList()) }
+                _uiState.update { it.copy(discoveryPosts = discPosts) }
             }
         }
 
         viewModelScope.launch {
             repository.userPosts.collect { memories ->
-                _uiState.update { it.copy(userMemories = memories ?: emptyList()) }
+                _uiState.update { it.copy(userMemories = memories) }
             }
         }
 
         viewModelScope.launch {
             repository.friends.collect { friendsList ->
-                _uiState.update { it.copy(friends = friendsList ?: emptyList()) }
+                _uiState.update { it.copy(friends = friendsList) }
             }
         }
 
         viewModelScope.launch {
             repository.pendingRequests.collect { reqs ->
-                _uiState.update { it.copy(pendingRequests = reqs ?: emptyList()) }
+                _uiState.update { it.copy(pendingRequests = reqs) }
             }
         }
 
