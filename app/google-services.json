@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "714000420884",
+    "project_id": "bitereal-680ad",
+    "storage_bucket": "bitereal-680ad.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:714000420884:android:f847c1047513e3ac155701",
+        "android_client_info": {
+          "package_name": "com.example.myapplication"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC58uAzT7cdJWgDHiFQYmhA55Bd9SSiHNc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
