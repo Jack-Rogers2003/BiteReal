@@ -51,7 +51,8 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                     .verticalScroll(rememberScrollState()),
         ) {
             Text(
-                text = """
+                text =
+                    """
                     BiteReal Privacy Policy
 
                     BiteReal uses Firebase Authentication, Cloud Firestore, and Firebase Storage to provide account sign-in, profiles, food posts, reactions, friend relationships, and image storage.
@@ -67,7 +68,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
 
                     Contact
                     Replace this section with your legal developer name, privacy contact email, data retention details, and the public web URL for account deletion before publishing.
-                """.trimIndent(),
+                    """.trimIndent(),
                 color = TextSecondary,
                 modifier = Modifier.padding(vertical = 20.dp),
             )

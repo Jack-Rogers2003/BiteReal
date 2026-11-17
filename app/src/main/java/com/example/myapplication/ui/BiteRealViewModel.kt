@@ -95,7 +95,6 @@ class BiteRealViewModel(
                 _uiState.update { it.copy(hasPostedToday = posted) }
             }
         }
-
     }
 
     fun setFeedTab(tab: FeedTab) {
@@ -162,11 +161,11 @@ class BiteRealViewModel(
     fun deleteAccount() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            repository.deleteAccount()
+            repository
+                .deleteAccount()
                 .onSuccess {
                     _uiState.update { it.copy(isLoading = false, message = "Account deleted") }
-                }
-                .onFailure { error ->
+                }.onFailure { error ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
