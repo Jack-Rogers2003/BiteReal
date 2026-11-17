@@ -96,8 +96,6 @@ class BiteRealViewModel(
             }
         }
 
-        // Auto sign in as demo guest user for instant interactive experience
-        repository.signInAsGuest()
     }
 
     fun setFeedTab(tab: FeedTab) {
@@ -159,6 +157,24 @@ class BiteRealViewModel(
     fun signOut() {
         repository.signOut()
         _uiState.update { it.copy(message = "Signed out") }
+    }
+
+    fun deleteAccount() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            repository.deleteAccount()
+                .onSuccess {
+                    _uiState.update { it.copy(isLoading = false, message = "Account deleted") }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            message = error.message ?: "Account deletion failed. Please sign in again and retry.",
+                        )
+                    }
+                }
+        }
     }
 
     fun createPost(

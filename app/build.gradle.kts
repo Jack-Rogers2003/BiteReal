@@ -16,6 +16,11 @@ spotless {
     }
 }
 
+val releaseStoreFile = providers.environmentVariable("BITEREAL_RELEASE_STORE_FILE").orNull?.takeIf { it.isNotBlank() }
+val releaseStorePassword = providers.environmentVariable("BITEREAL_RELEASE_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("BITEREAL_RELEASE_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("BITEREAL_RELEASE_KEY_PASSWORD").orNull
+
 android {
     namespace = "com.example.myapplication"
     compileSdk {
@@ -26,15 +31,30 @@ android {
         applicationId = "com.example.myapplication"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            if (releaseStoreFile != null) {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (releaseStoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
