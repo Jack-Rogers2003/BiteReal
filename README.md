@@ -1,6 +1,6 @@
 # 🥑 BiteReal — BeReal for Food
 
-[![Android CI](https://github.com/example/bitereal/actions/workflows/ci.yml/badge.svg)](https://github.com/example/bitereal/actions/workflows/ci.yml)
+[![Android CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-blue.svg?logo=kotlin)](https://kotlinlang.org)
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-2024.09.00-green.svg?logo=android)](https://developer.android.com/jetpack/compose)
 [![Material 3](https://img.shields.io/badge/Material%203-Enabled-purple.svg)](https://m3.material.io)
@@ -85,7 +85,8 @@ app/
 * **Backend & Auth**: [Firebase Android BOM](https://firebase.google.com/docs/android/setup), Firebase Auth, Cloud Firestore, Firebase Storage
 * **SSO**: [Google Play Services Auth](https://developers.google.com/identity/sign-in/android)
 * **Code Formatting & Linting**: [Spotless](https://github.com/diffplug/spotless) + [ktlint](https://pinterest.github.io/ktlint/)
-* **Testing**: JUnit 4
+* **Testing**: JUnit 4, Compose instrumented smoke tests, and Android Emulator CI
+* **Release hardening**: R8 shrinking/resource shrinking, Firebase Firestore and Storage Rules, and Play App Signing hooks
 
 ---
 
@@ -94,11 +95,12 @@ app/
 ### Prerequisites
 * **Android Studio Ladybug (2024.2+)** or newer
 * **JDK 17** or **JDK 21**
-* **Android SDK**: `minSdk = 24`, `targetSdk = 36`, `compileSdk = 36`
+* **Android SDK**: `minSdk = 24`, `targetSdk = 37`, `compileSdk = 37`
+* **Release builds**: use JDK 17 and configure the `BITEREAL_RELEASE_*` environment variables described below
 
 ### 1. Clone & Build
 ```bash
-git clone https://github.com/your-username/bitereal.git
+git clone <repository-url>
 cd bitereal
 ./gradlew assembleDebug
 ```
@@ -111,17 +113,11 @@ The app runs out-of-the-box in **Demo Mode**. To link your live Firebase cloud:
 3. Download `google-services.json` and place it in the `app/` folder (refer to [`app/google-services.json.example`](app/google-services.json.example)).
 4. In Firebase Console:
    * **Authentication**: Enable **Email/Password** and **Google**.
-   * **Firestore Database**: Create a database and deploy rules:
-     ```javascript
-     rules_version = '2';
-     service cloud.firestore {
-       match /databases/{database}/documents {
-         match /{document=**} {
-           allow read, write: if request.auth != null;
-         }
-       }
-     }
+   * **Firestore Database and Storage**: Create both services, then deploy the checked-in rules:
+     ```bash
+     firebase deploy --only firestore:rules,storage
      ```
+   * Keep production and test Firebase projects separate. Do not use permissive catch-all rules.
 
 ---
 
@@ -147,15 +143,50 @@ Check and automatically apply ktlint code formatting:
 ./gradlew lintDebug
 ```
 
+### Run device-level Compose smoke tests
+Start an emulator or connect a device, then run:
+```bash
+./gradlew connectedDebugAndroidTest
+```
+
+The smoke test covers the main guest journey from authentication to the feed and create-post screen. It uses Compose semantics selectors, which are the native Android equivalent of browser accessibility-oriented smoke selectors; Playwright is not required because BiteReal has no web runtime.
+
+### Build the release bundle
+For local release signing, set these environment variables to your protected upload keystore values:
+```text
+BITEREAL_RELEASE_STORE_FILE
+BITEREAL_RELEASE_STORE_PASSWORD
+BITEREAL_RELEASE_KEY_ALIAS
+BITEREAL_RELEASE_KEY_PASSWORD
+```
+
+For GitHub Actions, store the base64-encoded keystore as `BITEREAL_RELEASE_KEYSTORE_BASE64`; the workflow decodes it into the runner's temporary directory.
+
+Then run:
+```bash
+./gradlew bundleRelease
+```
+
+Without those variables, Gradle can still compile the release bundle for CI verification, but it will not be suitable for Play upload until it is signed with your upload key. Never commit a keystore or its passwords.
+
+### Deploy Firebase rules
+After reviewing the rules for your production Firebase project:
+```bash
+firebase deploy --only firestore:rules,storage
+```
+
+The current rules are intentionally deny-by-default for unauthenticated users. Keep production and test Firebase projects separate.
+
 ---
 
 ## 🤖 Continuous Integration (GitHub Actions)
 
-A fully automated production pipeline is configured at [`.github/workflows/ci.yml`](.github/workflows/ci.yml) which runs on every push and pull request:
+A CI pipeline is configured at [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and runs on every push and pull request:
 1. **Code Quality**: Validates formatting with `spotlessCheck` (ktlint).
-2. **Unit Tests**: Runs all unit tests with `testDebugUnitTest` and publishes test reports.
-3. **Linting**: Runs `lintDebug` static analysis.
-4. **Build & Artifacts**: Assembles the debug APK and uploads it as a downloadable CI artifact.
+2. **Unit Tests**: Runs `testDebugUnitTest` and Android lint.
+3. **Instrumented Tests**: Boots an API 35 emulator and runs `connectedDebugAndroidTest`.
+4. **Release Verification**: Builds the debug APK and release AAB. Configure `BITEREAL_RELEASE_KEYSTORE_BASE64`, `BITEREAL_RELEASE_STORE_PASSWORD`, `BITEREAL_RELEASE_KEY_ALIAS`, and `BITEREAL_RELEASE_KEY_PASSWORD` GitHub Actions secrets to make the release artifact signed for Play upload.
+5. **Artifacts**: Uploads test reports, the debug APK, and the release bundle.
 
 ---
 

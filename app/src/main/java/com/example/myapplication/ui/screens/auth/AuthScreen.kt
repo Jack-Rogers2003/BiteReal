@@ -61,6 +61,7 @@ fun AuthScreen(
     onSignUp: (String, String, String, String) -> Unit,
     onGoogleSignIn: () -> Unit,
     onGuestSignIn: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
 ) {
     var isSignUp by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
@@ -347,6 +348,15 @@ fun AuthScreen(
                     fontSize = 14.sp,
                 )
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "Privacy Policy",
+                color = FoodieOrange,
+                fontSize = 13.sp,
+                modifier = Modifier.clickable(onClick = onOpenPrivacyPolicy),
+            )
         }
     }
 }

@@ -23,6 +23,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.myapplication.ui.BiteRealViewModel
 import com.example.myapplication.ui.screens.auth.AuthScreen
+import com.example.myapplication.ui.screens.auth.PrivacyPolicyScreen
 import com.example.myapplication.ui.screens.create.CreatePostScreen
 import com.example.myapplication.ui.screens.feed.FeedScreen
 import com.example.myapplication.ui.screens.friends.FriendsScreen
@@ -35,6 +36,8 @@ sealed class Screen(
     val route: String,
 ) {
     data object Auth : Screen("auth")
+
+    data object Privacy : Screen("privacy")
 
     data object Feed : Screen("feed")
 
@@ -118,7 +121,12 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
                             popUpTo(Screen.Auth.route) { inclusive = true }
                         }
                     },
+                    onOpenPrivacyPolicy = { navController.navigate(Screen.Privacy.route) },
                 )
+            }
+
+            composable(Screen.Privacy.route) {
+                PrivacyPolicyScreen(onBack = { navController.popBackStack() })
             }
 
             composable(Screen.Feed.route) {
@@ -170,6 +178,7 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
                     onSendFriendRequest = { username -> viewModel.sendFriendRequest(username) },
                     onAcceptRequest = { reqId -> viewModel.acceptFriendRequest(reqId) },
                     onDeclineRequest = { reqId -> viewModel.declineFriendRequest(reqId) },
+                    onDeleteAccount = { viewModel.deleteAccount() },
                 )
             }
         }

@@ -73,7 +73,7 @@ jobs:
           retention-days: 7
 
   build-apk:
-    name: Assemble Debug APK
+    name: Build Debug APK and Release Bundle
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -97,12 +97,32 @@ jobs:
             echo '{"project_info":{"project_number":"123","project_id":"ci-test","storage_bucket":"ci.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:123:android:ci","android_client_info":{"package_name":"com.example.myapplication"}},"oauth_client":[],"api_key":[{"current_key":"dummy"}],"services":{}}],"configuration_version":"1"}' > app/google-services.json
           fi
 
-      - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Prepare optional release signing
+        id: release-signing
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BITEREAL_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bitereal-upload.jks"
+            echo "store_file=$RUNNER_TEMP/bitereal-upload.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "store_file=" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Upload Debug APK
+      - name: Assemble Debug APK and Release Bundle
+        run: ./gradlew assembleDebug bundleRelease --stacktrace
+        env:
+          BITEREAL_RELEASE_STORE_FILE: ${{ steps.release-signing.outputs.store_file }}
+          BITEREAL_RELEASE_STORE_PASSWORD: ${{ secrets.BITEREAL_RELEASE_STORE_PASSWORD }}
+          BITEREAL_RELEASE_KEY_ALIAS: ${{ secrets.BITEREAL_RELEASE_KEY_ALIAS }}
+          BITEREAL_RELEASE_KEY_PASSWORD: ${{ secrets.BITEREAL_RELEASE_KEY_PASSWORD }}
+
+      - name: Upload Debug APK and Release Bundle
         uses: actions/upload-artifact@v7
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: app-release-artifacts
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/bundle/release/app-release.aab
           retention-days: 14

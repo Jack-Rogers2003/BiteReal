@@ -435,6 +435,38 @@ class FirebaseFoodRepository private constructor(
         return _userPosts.value.firstOrNull { it.userId == user.uid && it.dateString == dateString }
     }
 
+    /**
+     * Permanently deletes the signed-in user's account and app-owned data.
+     *
+     * Firebase Authentication requires a recent sign-in for some accounts. The
+     * caller should surface the failure and ask the user to reauthenticate.
+     */
+    suspend fun deleteAccount(): Result<Unit> =
+        try {
+            val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
+            if (isFirebaseAvailable && firebaseAuth != null && firestore != null) {
+                val posts =
+                    firestore!!
+                        .collection("posts")
+                        .whereEqualTo("userId", user.uid)
+                        .get()
+                        .await()
+                val batch = firestore!!.batch()
+                posts.documents.forEach { batch.delete(it.reference) }
+                batch.delete(firestore!!.collection("users").document(user.uid))
+                batch.commit().await()
+                firebaseAuth!!.currentUser?.delete()?.await()
+            }
+            signOut()
+            _feedPosts.value = _feedPosts.value.filterNot { it.userId == user.uid }
+            _discoveryPosts.value = _discoveryPosts.value.filterNot { it.userId == user.uid }
+            _userPosts.value = _userPosts.value.filterNot { it.userId == user.uid }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(tag, "Account deletion failed", e)
+            Result.failure(e)
+        }
+
     // ==========================================
     // FRIENDS SYSTEM
     // ==========================================
