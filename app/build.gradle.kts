@@ -24,7 +24,9 @@ val releaseKeyPassword = providers.environmentVariable("BITEREAL_RELEASE_KEY_PAS
 android {
     namespace = "com.example.myapplication"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
 
     defaultConfig {
