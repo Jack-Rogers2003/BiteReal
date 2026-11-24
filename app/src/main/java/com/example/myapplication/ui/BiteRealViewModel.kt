@@ -217,7 +217,15 @@ class BiteRealViewModel(
         emoji: String,
     ) {
         viewModelScope.launch {
-            repository.addReaction(postId, emoji)
+            repository.addReaction(postId, emoji).onFailure { err ->
+                _uiState.update { it.copy(message = err.message ?: "Failed to update reaction") }
+            }
+        }
+    }
+
+    fun refreshFeeds() {
+        viewModelScope.launch {
+            repository.refreshFeeds()
         }
     }
 
