@@ -1,5 +1,6 @@
 package com.example.myapplication.ui.navigation
 
+import android.annotation.SuppressLint
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,12 +15,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.myapplication.ui.BiteRealViewModel
 import com.example.myapplication.ui.screens.auth.AuthScreen
@@ -48,19 +54,40 @@ sealed class Screen(
     data object Friends : Screen("friends")
 }
 
+@SuppressLint("DiscouragedApi")
 @Composable
 fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStackEntry?.destination?.route
 
-    // Show toast or snackbar when state.message changes
+    // Show toast when transient status message changes
     LaunchedEffect(uiState.message) {
         uiState.message?.let { msg ->
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             viewModel.clearMessage()
+        }
+    }
+
+    // Automatically synchronize navigation with auth session state
+    LaunchedEffect(uiState.currentUser, currentRoute) {
+        if (uiState.currentUser != null) {
+            if (currentRoute == Screen.Auth.route) {
+                navController.navigate(Screen.Feed.route) {
+                    popUpTo(Screen.Auth.route) { inclusive = true }
+                }
+            }
+        } else {
+            if (currentRoute != null && currentRoute != Screen.Auth.route && currentRoute != Screen.Privacy.route) {
+                navController.navigate(Screen.Auth.route) {
+                    popUpTo(0) { inclusive = true }
+                }
+            }
         }
     }
 
@@ -72,21 +99,45 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
             composable(Screen.Auth.route) {
                 AuthScreen(
                     isLoading = uiState.isLoading,
-                    errorMessage = uiState.message,
+                    errorMessage = uiState.authError,
+                    onClearError = { viewModel.clearAuthError() },
                     onSignIn = { email, pass ->
                         viewModel.signIn(email, pass)
                     },
                     onSignUp = { email, pass, username, displayName ->
                         viewModel.signUp(email, pass, username, displayName)
                     },
+                    onForgotPassword = { email ->
+                        viewModel.sendPasswordReset(email)
+                    },
                     onGoogleSignIn = {
                         coroutineScope.launch {
+                            val webClientIdRes =
+                                resources.getIdentifier(
+                                    "default_web_client_id",
+                                    "string",
+                                    context.packageName,
+                                )
+                            val serverClientId =
+                                if (webClientIdRes != 0) resources.getString(webClientIdRes).trim() else ""
+
+                            if (serverClientId.isBlank()) {
+                                if (!uiState.isFirebaseConfigured) {
+                                    viewModel.signInWithGoogle("demo_google_token")
+                                } else {
+                                    viewModel.reportAuthError(
+                                        "Google Sign-In is not configured yet (missing Web Client ID in google-services.json).",
+                                    )
+                                }
+                                return@launch
+                            }
+
                             try {
                                 val credentialManager = CredentialManager.create(context)
                                 val googleIdOption =
                                     GetGoogleIdOption
                                         .Builder()
-                                        .setServerClientId("714000420884.apps.googleusercontent.com")
+                                        .setServerClientId(serverClientId)
                                         .setFilterByAuthorizedAccounts(false)
                                         .build()
                                 val request =
@@ -108,18 +159,21 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
                                     val googleIdToken = googleIdTokenCredential.idToken
                                     viewModel.signInWithGoogle(googleIdToken)
                                 } else {
-                                    viewModel.signInWithGoogle("mock_google_token")
+                                    viewModel.reportAuthError("Unexpected credential type returned by Google.")
                                 }
-                            } catch (_: Exception) {
-                                viewModel.signInWithGoogle("mock_google_token")
+                            } catch (_: GetCredentialCancellationException) {
+                                viewModel.reportAuthError("Google Sign-In was cancelled.")
+                            } catch (_: NoCredentialException) {
+                                viewModel.reportAuthError("No Google account available on this device.")
+                            } catch (e: GetCredentialException) {
+                                viewModel.reportAuthError(e.message ?: "Google Sign-In failed.")
+                            } catch (e: Exception) {
+                                viewModel.reportAuthError(e.message ?: "Google Sign-In failed.")
                             }
                         }
                     },
                     onGuestSignIn = {
                         viewModel.signInAsGuest()
-                        navController.navigate(Screen.Feed.route) {
-                            popUpTo(Screen.Auth.route) { inclusive = true }
-                        }
                     },
                     onOpenPrivacyPolicy = { navController.navigate(Screen.Privacy.route) },
                 )

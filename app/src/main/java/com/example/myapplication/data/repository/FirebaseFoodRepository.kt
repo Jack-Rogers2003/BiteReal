@@ -56,6 +56,9 @@ class FirebaseFoodRepository private constructor(
     @Volatile
     private var latestAllPosts: List<FoodPost> = emptyList()
 
+    val isFirebaseConfigured: Boolean
+        get() = isFirebaseAvailable
+
     // State flows for real-time reactivity
     private val _currentUser = MutableStateFlow<User?>(null)
     val currentUser = _currentUser.asStateFlow()
@@ -192,6 +195,7 @@ class FirebaseFoodRepository private constructor(
     suspend fun signInWithGoogle(idToken: String): Result<User> =
         try {
             if (isFirebaseAvailable && firebaseAuth != null) {
+                require(idToken.isNotBlank()) { "Missing Google ID token." }
                 val credential = GoogleAuthProvider.getCredential(idToken, null)
                 val authResult = firebaseAuth!!.signInWithCredential(credential).await()
                 val firebaseUser = authResult.user ?: throw IllegalStateException("Firebase user is null")
@@ -243,16 +247,21 @@ class FirebaseFoodRepository private constructor(
         pass: String,
     ): Result<User> =
         try {
+            val trimmedEmail = email.trim()
             if (isFirebaseAvailable && firebaseAuth != null) {
-                val authResult = firebaseAuth!!.signInWithEmailAndPassword(email, pass).await()
-                val firebaseUser = authResult.user ?: throw IllegalStateException("UID is null")
+                val authResult = firebaseAuth!!.signInWithEmailAndPassword(trimmedEmail, pass).await()
+                val firebaseUser = authResult.user ?: throw IllegalStateException("User is null")
                 val uid = firebaseUser.uid
+                val resolvedEmail = firebaseUser.email ?: trimmedEmail
                 val user =
-                    fetchUserFromFirestore(uid, firebaseUser.email ?: email) ?: User(
+                    fetchUserFromFirestore(uid, resolvedEmail) ?: User(
                         uid = uid,
-                        email = firebaseUser.email ?: email,
-                        username = email.substringBefore("@"),
-                        displayName = email.substringBefore("@").replaceFirstChar { it.uppercase() },
+                        email = resolvedEmail,
+                        username = trimmedEmail.substringBefore("@"),
+                        displayName =
+                            firebaseUser.displayName?.ifBlank { null }
+                                ?: trimmedEmail.substringBefore("@").replaceFirstChar { it.uppercase() },
+                        photoUrl = firebaseUser.photoUrl?.toString() ?: "",
                     ).also { newUser ->
                         firestore
                             ?.collection("users")
@@ -269,12 +278,12 @@ class FirebaseFoodRepository private constructor(
                 isDemoSession = true
                 initializeSampleData()
                 val user =
-                    sampleUsers.find { it.email.equals(email, ignoreCase = true) }
+                    sampleUsers.find { it.email.equals(trimmedEmail, ignoreCase = true) }
                         ?: User(
                             uid = "user_current",
-                            email = email,
-                            username = email.substringBefore("@"),
-                            displayName = email.substringBefore("@").replaceFirstChar { it.uppercase() },
+                            email = trimmedEmail,
+                            username = trimmedEmail.substringBefore("@"),
+                            displayName = trimmedEmail.substringBefore("@").replaceFirstChar { it.uppercase() },
                             streakCount = 3,
                         )
                 _currentUser.value = user
@@ -293,15 +302,18 @@ class FirebaseFoodRepository private constructor(
         displayName: String,
     ): Result<User> =
         try {
+            val trimmedEmail = email.trim()
+            val cleanUsername = username.trim().removePrefix("@").lowercase()
+            val cleanDisplayName = displayName.trim().ifBlank { cleanUsername }
             if (isFirebaseAvailable && firebaseAuth != null && firestore != null) {
-                val authResult = firebaseAuth!!.createUserWithEmailAndPassword(email, pass).await()
+                val authResult = firebaseAuth!!.createUserWithEmailAndPassword(trimmedEmail, pass).await()
                 val uid = authResult.user?.uid ?: throw IllegalStateException("UID is null")
                 val user =
                     User(
                         uid = uid,
-                        username = username.lowercase().trim(),
-                        displayName = displayName.ifBlank { username },
-                        email = email,
+                        username = cleanUsername,
+                        displayName = cleanDisplayName,
+                        email = trimmedEmail,
                         streakCount = 0,
                         friendIds = emptyList(),
                     )
@@ -320,9 +332,9 @@ class FirebaseFoodRepository private constructor(
                 val user =
                     User(
                         uid = "user_${System.currentTimeMillis()}",
-                        username = username.lowercase().trim(),
-                        displayName = displayName.ifBlank { username },
-                        email = email,
+                        username = cleanUsername,
+                        displayName = cleanDisplayName,
+                        email = trimmedEmail,
                         streakCount = 1,
                     )
                 _currentUser.value = user
@@ -333,6 +345,29 @@ class FirebaseFoodRepository private constructor(
             Log.e(tag, "Sign up failed: ${e.message}", e)
             Result.failure(e)
         }
+
+    suspend fun sendPasswordResetEmail(email: String): Result<Unit> =
+        try {
+            val trimmedEmail = email.trim()
+            require(trimmedEmail.isNotBlank()) { "Please enter your email address." }
+            if (isFirebaseAvailable && firebaseAuth != null) {
+                firebaseAuth!!.sendPasswordResetEmail(trimmedEmail).await()
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(tag, "Password reset failed: ${e.message}", e)
+            Result.failure(e)
+        }
+
+    suspend fun refreshCurrentUserProfile() {
+        val firebaseUser = firebaseAuth?.currentUser ?: return
+        val fetched = fetchUserFromFirestore(firebaseUser.uid, firebaseUser.email ?: "") ?: return
+        isDemoSession = false
+        _currentUser.value = fetched
+        partitionPostsForUser(fetched, latestAllPosts)
+        refreshFriendsList(fetched.friendIds)
+        checkIfUserPostedToday(fetched.uid)
+    }
 
     fun signInAsGuest(demoUsername: String = "tasty_foodie") {
         stopFirestoreSync()

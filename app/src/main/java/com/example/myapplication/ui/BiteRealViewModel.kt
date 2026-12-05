@@ -10,6 +10,7 @@ import com.example.myapplication.data.model.RecipeInfo
 import com.example.myapplication.data.model.RestaurantInfo
 import com.example.myapplication.data.model.User
 import com.example.myapplication.data.repository.FirebaseFoodRepository
+import com.example.myapplication.ui.screens.auth.AuthValidator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -22,6 +23,7 @@ enum class FeedTab {
 
 data class BiteRealUiState(
     val currentUser: User? = null,
+    val isFirebaseConfigured: Boolean = false,
     val feedPosts: List<FoodPost> = emptyList(),
     val discoveryPosts: List<FoodPost> = emptyList(),
     val userMemories: List<FoodPost> = emptyList(),
@@ -31,6 +33,7 @@ data class BiteRealUiState(
     val selectedMemory: FoodPost? = null,
     val feedTab: FeedTab = FeedTab.FRIENDS,
     val isLoading: Boolean = false,
+    val authError: String? = null,
     val message: String? = null,
 ) {
     val currentTabPosts: List<FoodPost>
@@ -46,10 +49,21 @@ class BiteRealViewModel(
 ) : AndroidViewModel(application) {
     private val repository = FirebaseFoodRepository.getInstance(application)
 
-    private val _uiState = MutableStateFlow(BiteRealUiState())
+    private val _uiState =
+        MutableStateFlow(
+            BiteRealUiState(
+                currentUser = repository.currentUser.value,
+                isFirebaseConfigured = repository.isFirebaseConfigured,
+                hasPostedToday = repository.hasPostedToday.value,
+            ),
+        )
     val uiState = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            repository.refreshCurrentUserProfile()
+        }
+
         // Collect repository flows
         viewModelScope.launch {
             repository.currentUser.collect { user ->
@@ -103,29 +117,65 @@ class BiteRealViewModel(
 
     fun signInWithGoogle(idToken: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update { it.copy(isLoading = true, authError = null) }
             val result = repository.signInWithGoogle(idToken)
             result
                 .onSuccess {
-                    _uiState.update { state -> state.copy(isLoading = false, message = "Signed in with Google as ${it.displayName}!") }
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            authError = null,
+                            message = "Signed in with Google as ${it.displayName}!",
+                        )
+                    }
                 }.onFailure { err ->
-                    _uiState.update { state -> state.copy(isLoading = false, message = err.message ?: "Google Sign-In failed") }
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            authError = err.message ?: "Google Sign-In failed.",
+                        )
+                    }
                 }
         }
+    }
+
+    fun reportAuthError(errorMessage: String) {
+        _uiState.update { it.copy(isLoading = false, authError = errorMessage) }
+    }
+
+    fun clearAuthError() {
+        _uiState.update { it.copy(authError = null) }
     }
 
     fun signIn(
         email: String,
         pass: String,
     ) {
+        val validationError = AuthValidator.validateSignIn(email, pass)
+        if (validationError != null) {
+            _uiState.update { it.copy(authError = validationError) }
+            return
+        }
+
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update { it.copy(isLoading = true, authError = null) }
             val result = repository.signIn(email, pass)
             result
                 .onSuccess {
-                    _uiState.update { state -> state.copy(isLoading = false, message = "Welcome back, ${it.displayName}!") }
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            authError = null,
+                            message = "Welcome back, ${it.displayName}!",
+                        )
+                    }
                 }.onFailure { err ->
-                    _uiState.update { state -> state.copy(isLoading = false, message = err.message ?: "Sign in failed") }
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            authError = err.message ?: "Sign in failed. Please check your credentials.",
+                        )
+                    }
                 }
         }
     }
@@ -136,26 +186,74 @@ class BiteRealViewModel(
         username: String,
         displayName: String,
     ) {
+        val validationError = AuthValidator.validateSignUp(email, pass, username)
+        if (validationError != null) {
+            _uiState.update { it.copy(authError = validationError) }
+            return
+        }
+
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update { it.copy(isLoading = true, authError = null) }
             val result = repository.signUp(email, pass, username, displayName)
             result
                 .onSuccess {
-                    _uiState.update { state -> state.copy(isLoading = false, message = "Account created! Welcome, @${it.username}!") }
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            authError = null,
+                            message = "Account created! Welcome, @${it.username}!",
+                        )
+                    }
                 }.onFailure { err ->
-                    _uiState.update { state -> state.copy(isLoading = false, message = err.message ?: "Sign up failed") }
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoading = false,
+                            authError = err.message ?: "Sign up failed. Please try again.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun sendPasswordReset(email: String) {
+        val validationError = AuthValidator.validateEmail(email)
+        if (validationError != null) {
+            _uiState.update { it.copy(authError = validationError) }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, authError = null) }
+            repository
+                .sendPasswordResetEmail(email)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            authError = null,
+                            message = "Password reset link sent to ${email.trim()}.",
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            authError = err.message ?: "Could not send password reset email.",
+                        )
+                    }
                 }
         }
     }
 
     fun signInAsGuest() {
+        _uiState.update { it.copy(authError = null) }
         repository.signInAsGuest()
         _uiState.update { it.copy(message = "Logged in as @tasty_foodie (Demo)") }
     }
 
     fun signOut() {
         repository.signOut()
-        _uiState.update { it.copy(message = "Signed out") }
+        _uiState.update { it.copy(authError = null, message = "Signed out") }
     }
 
     fun deleteAccount() {
@@ -164,7 +262,7 @@ class BiteRealViewModel(
             repository
                 .deleteAccount()
                 .onSuccess {
-                    _uiState.update { it.copy(isLoading = false, message = "Account deleted") }
+                    _uiState.update { it.copy(isLoading = false, authError = null, message = "Account deleted") }
                 }.onFailure { error ->
                     _uiState.update {
                         it.copy(
