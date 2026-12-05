@@ -15,6 +15,7 @@ data class User(
     val bio: String = "Food lover & daily eater 🍽️",
     val streakCount: Int = 0,
     val friendIds: List<String> = emptyList(),
+    val lastPostDate: String = "",
 )
 
 data class RestaurantInfo(

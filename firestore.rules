@@ -1,5 +1,65 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth UID)
+// Fields:
+//   - uid: string (required, matches userId, immutable)
+//   - username: string (required, 1..40 chars)
+//   - displayName: string (required, 0..80 chars)
+//   - photoUrl: string (optional, <= 1024 chars)
+//   - bio: string (optional, <= 240 chars)
+//   - streakCount: int (required, >= 0)
+//   - friendIds: list<string> (required, <= 500 entries)
+//   - lastPostDate: string (optional, YYYY-MM-DD or empty)
+//   Note: email (PII) must NOT be stored in readable /users/{userId} docs.
+//
+// Collection: posts
+// Document ID: {postId}
+// Fields:
+//   - id: string (required)
+//   - userId: string (required, matches auth.uid on create, immutable)
+//   - username: string (required, 1..40 chars)
+//   - userDisplayName: string (optional, <= 80 chars)
+//   - userPhotoUrl: string (optional, <= 1024 chars)
+//   - foodImageUrl: string (required, <= 2048 chars)
+//   - selfieImageUrl: string (optional, <= 2048 chars)
+//   - timestamp: int (required, > 0)
+//   - dateString: string (required, YYYY-MM-DD)
+//   - isLate: bool (required)
+//   - lateMinutes: int (required, >= 0)
+//   - caption: string (optional, <= 500 chars)
+//   - foodType: string (required, 'HOMEMADE' | 'RESTAURANT' | 'QUICK_BITE')
+//   - restaurantInfo: map or null
+//   - recipeInfo: map or null
+//   - reactions: list (legacy / empty; live reactions live in subcollection)
+//   - locationTag: string (optional, <= 120 chars)
+//
+// Subcollection: posts/{postId}/reactions
+// Document ID: {reactorId} (matches Firebase Auth UID)
+// Fields:
+//   - userId: string (required, matches reactorId)
+//   - username: string (required, 1..40 chars)
+//   - emoji: string (required, 1..16 chars)
+//   - timestamp: int (required, > 0)
+//
+// Collection: friendRequests
+// Document ID: {requestId}
+// Fields:
+//   - id: string (required)
+//   - fromUserId: string (required, immutable)
+//   - fromUsername: string (required)
+//   - fromDisplayName: string (optional)
+//   - fromPhotoUrl: string (optional)
+//   - toUserId: string (required, immutable)
+//   - status: string (required, 'PENDING' | 'ACCEPTED' | 'DECLINED')
+//   - timestamp: int (required, > 0)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -10,25 +70,109 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == userId;
     }
 
+    function isValidDateKey(val) {
+      return val is string && (val == '' || val.matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasOnly([
+               'uid', 'username', 'displayName', 'photoUrl',
+               'bio', 'streakCount', 'friendIds', 'lastPostDate'
+             ]) &&
+             data.uid == userId &&
+             data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+             data.displayName is string && data.displayName.size() <= 80 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1024)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 240)) &&
+             data.streakCount is int && data.streakCount >= 0 &&
+             data.friendIds is list && data.friendIds.size() <= 500 &&
+             (!('lastPostDate' in data) || isValidDateKey(data.lastPostDate));
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll(['id', 'userId', 'username', 'foodImageUrl', 'timestamp', 'dateString', 'isLate', 'lateMinutes', 'foodType']) &&
+             data.keys().hasOnly([
+               'id', 'userId', 'username', 'userDisplayName', 'userPhotoUrl',
+               'foodImageUrl', 'selfieImageUrl', 'timestamp', 'dateString',
+               'isLate', 'lateMinutes', 'caption', 'foodType',
+               'restaurantInfo', 'recipeInfo', 'reactions', 'locationTag'
+             ]) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 100 &&
+             data.userId is string &&
+             data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+             data.foodImageUrl is string && data.foodImageUrl.size() > 0 && data.foodImageUrl.size() <= 2048 &&
+             (!('selfieImageUrl' in data) || (data.selfieImageUrl is string && data.selfieImageUrl.size() <= 2048)) &&
+             data.timestamp is int && data.timestamp > 0 &&
+             data.dateString is string && data.dateString.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.isLate is bool &&
+             data.lateMinutes is int && data.lateMinutes >= 0 &&
+             (!('caption' in data) || (data.caption is string && data.caption.size() <= 500)) &&
+             data.foodType in ['HOMEMADE', 'RESTAURANT', 'QUICK_BITE'] &&
+             (!('locationTag' in data) || (data.locationTag is string && data.locationTag.size() <= 120));
+    }
+
+    function isValidReaction(data, reactorId) {
+      return data.keys().hasOnly(['userId', 'username', 'emoji', 'timestamp']) &&
+             data.userId == reactorId &&
+             data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+             data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16 &&
+             data.timestamp is int && data.timestamp > 0;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasOnly([
+               'id', 'fromUserId', 'fromUsername', 'fromDisplayName',
+               'fromPhotoUrl', 'toUserId', 'status', 'timestamp'
+             ]) &&
+             data.id is string && data.id.size() > 0 &&
+             data.fromUserId is string && data.fromUserId.size() > 0 &&
+             data.toUserId is string && data.toUserId.size() > 0 &&
+             data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 40 &&
+             data.status in ['PENDING', 'ACCEPTED', 'DECLINED'] &&
+             data.timestamp is int && data.timestamp > 0;
+    }
+
     match /users/{userId} {
       allow read: if signedIn();
-      allow create: if isOwner(userId);
-      allow update: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+                       isValidUser(request.resource.data, userId) &&
+                       request.resource.data.uid == resource.data.uid;
       allow delete: if isOwner(userId);
     }
 
     match /posts/{postId} {
       allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn() &&
+                       request.resource.data.userId == request.auth.uid &&
+                       isValidPost(request.resource.data);
+      allow update: if signedIn() &&
+                       resource.data.userId == request.auth.uid &&
+                       request.resource.data.userId == resource.data.userId &&
+                       isValidPost(request.resource.data);
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+
+      match /reactions/{reactorId} {
+        allow read: if signedIn();
+        allow create, update: if isOwner(reactorId) &&
+                                 isValidReaction(request.resource.data, reactorId);
+        allow delete: if isOwner(reactorId);
+      }
     }
 
     match /friendRequests/{requestId} {
       allow read: if signedIn() &&
-        (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid);
-      allow create: if signedIn() && request.resource.data.fromUserId == request.auth.uid;
-      allow update, delete: if signedIn() &&
-        (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid);
+                     (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid);
+      allow create: if signedIn() &&
+                       request.resource.data.fromUserId == request.auth.uid &&
+                       isValidFriendRequest(request.resource.data);
+      allow update: if signedIn() &&
+                       (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid) &&
+                       request.resource.data.fromUserId == resource.data.fromUserId &&
+                       request.resource.data.toUserId == resource.data.toUserId &&
+                       isValidFriendRequest(request.resource.data);
+      allow delete: if signedIn() &&
+                       (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid);
     }
   }
 }
