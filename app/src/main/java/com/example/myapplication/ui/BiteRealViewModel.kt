@@ -24,6 +24,7 @@ enum class FeedTab {
 data class BiteRealUiState(
     val currentUser: User? = null,
     val isFirebaseConfigured: Boolean = false,
+    val isDemoMode: Boolean = true,
     val feedPosts: List<FoodPost> = emptyList(),
     val discoveryPosts: List<FoodPost> = emptyList(),
     val userMemories: List<FoodPost> = emptyList(),
@@ -54,6 +55,7 @@ class BiteRealViewModel(
             BiteRealUiState(
                 currentUser = repository.currentUser.value,
                 isFirebaseConfigured = repository.isFirebaseConfigured,
+                isDemoMode = repository.isDemoMode.value,
                 hasPostedToday = repository.hasPostedToday.value,
             ),
         )
@@ -65,6 +67,11 @@ class BiteRealViewModel(
         }
 
         // Collect repository flows
+        viewModelScope.launch {
+            repository.isDemoMode.collect { demo ->
+                _uiState.update { it.copy(isDemoMode = demo) }
+            }
+        }
         viewModelScope.launch {
             repository.currentUser.collect { user ->
                 _uiState.update { it.copy(currentUser = user) }
@@ -327,6 +334,27 @@ class BiteRealViewModel(
         }
     }
 
+    fun updateProfile(
+        displayName: String,
+        bio: String,
+        photoUri: String,
+        onComplete: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            repository
+                .updateUserProfile(displayName = displayName, bio = bio, photoUri = photoUri)
+                .onSuccess {
+                    _uiState.update { it.copy(isLoading = false, message = "Profile updated!") }
+                    onComplete()
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, message = err.message ?: "Failed to update profile")
+                    }
+                }
+        }
+    }
+
     fun sendFriendRequest(targetUsername: String) {
         viewModelScope.launch {
             val result = repository.sendFriendRequest(targetUsername)
@@ -341,14 +369,21 @@ class BiteRealViewModel(
 
     fun acceptFriendRequest(requestId: String) {
         viewModelScope.launch {
-            repository.acceptFriendRequest(requestId)
-            _uiState.update { it.copy(message = "Friend request accepted! 🤝") }
+            repository
+                .acceptFriendRequest(requestId)
+                .onSuccess {
+                    _uiState.update { it.copy(message = "Friend request accepted! 🤝") }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(message = err.message ?: "Failed to accept request") }
+                }
         }
     }
 
     fun declineFriendRequest(requestId: String) {
         viewModelScope.launch {
-            repository.declineFriendRequest(requestId)
+            repository.declineFriendRequest(requestId).onFailure { err ->
+                _uiState.update { it.copy(message = err.message ?: "Failed to decline request") }
+            }
         }
     }
 

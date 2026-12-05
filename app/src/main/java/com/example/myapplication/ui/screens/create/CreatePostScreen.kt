@@ -1,6 +1,7 @@
 package com.example.myapplication.ui.screens.create
 
-import android.graphics.Bitmap
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +59,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.myapplication.data.model.FoodType
 import com.example.myapplication.data.model.RecipeInfo
@@ -89,10 +92,16 @@ private val SAMPLE_SELFIE_IMAGES =
         "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=400",
     )
 
+private enum class CaptureTarget {
+    FOOD,
+    SELFIE,
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreatePostScreen(
     isLoading: Boolean,
+    isDemoMode: Boolean = false,
     onBack: () -> Unit,
     onSubmitPost: (
         foodImageUri: String,
@@ -106,8 +115,11 @@ fun CreatePostScreen(
 ) {
     val context = LocalContext.current
 
-    var foodImageUrl by remember { mutableStateOf(SAMPLE_FOOD_IMAGES[0].first) }
-    var selfieImageUrl by remember { mutableStateOf(SAMPLE_SELFIE_IMAGES[0]) }
+    var foodImageUrl by remember(isDemoMode) { mutableStateOf(if (isDemoMode) SAMPLE_FOOD_IMAGES[0].first else "") }
+    var selfieImageUrl by remember(isDemoMode) { mutableStateOf(if (isDemoMode) SAMPLE_SELFIE_IMAGES[0] else "") }
+    var pendingCaptureTarget by remember { mutableStateOf<CaptureTarget?>(null) }
+    var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var photoValidationError by remember { mutableStateOf<String?>(null) }
     var caption by remember { mutableStateOf("") }
     var selectedFoodType by remember { mutableStateOf(FoodType.QUICK_BITE) }
 
@@ -129,45 +141,78 @@ fun CreatePostScreen(
     var instructions by remember { mutableStateOf("") }
     var chefTip by remember { mutableStateOf("") }
 
-    fun saveBitmapToCache(
-        bitmap: Bitmap,
-        prefix: String,
-    ): String {
+    fun createTempPhotoUri(prefix: String): Uri {
         val file = File(context.cacheDir, "${prefix}_${System.currentTimeMillis()}.jpg")
-        file.outputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-        }
-        return Uri.fromFile(file).toString()
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
-    // Direct Camera Launchers
-    val takeFoodCameraLauncher =
+    val takePictureLauncher =
         rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.TakePicturePreview(),
-        ) { bitmap ->
-            bitmap?.let { foodImageUrl = saveBitmapToCache(it, "camera_food") }
+            contract = ActivityResultContracts.TakePicture(),
+        ) { success ->
+            val capturedUri = pendingPhotoUri
+            val target = pendingCaptureTarget
+            if (success && capturedUri != null && target != null) {
+                photoValidationError = null
+                when (target) {
+                    CaptureTarget.FOOD -> foodImageUrl = capturedUri.toString()
+                    CaptureTarget.SELFIE -> selfieImageUrl = capturedUri.toString()
+                }
+            }
         }
 
-    val takeSelfieCameraLauncher =
+    fun startCameraCapture(target: CaptureTarget) {
+        val prefix = if (target == CaptureTarget.FOOD) "camera_food" else "camera_selfie"
+        val uri = createTempPhotoUri(prefix)
+        pendingCaptureTarget = target
+        pendingPhotoUri = uri
+        takePictureLauncher.launch(uri)
+    }
+
+    val cameraPermissionLauncher =
         rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.TakePicturePreview(),
-        ) { bitmap ->
-            bitmap?.let { selfieImageUrl = saveBitmapToCache(it, "camera_selfie") }
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            if (granted) {
+                photoValidationError = null
+                pendingCaptureTarget?.let { startCameraCapture(it) }
+            } else {
+                photoValidationError = "Camera permission is required to snap live photos. You can still pick from Gallery."
+            }
         }
+
+    fun launchCameraWithPermission(target: CaptureTarget) {
+        val hasPermission =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            photoValidationError = null
+            startCameraCapture(target)
+        } else {
+            pendingCaptureTarget = target
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     // Gallery Launchers
     val foodGalleryPicker =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.GetContent(),
         ) { uri: Uri? ->
-            uri?.let { foodImageUrl = it.toString() }
+            uri?.let {
+                photoValidationError = null
+                foodImageUrl = it.toString()
+            }
         }
 
     val selfieGalleryPicker =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.GetContent(),
         ) { uri: Uri? ->
-            uri?.let { selfieImageUrl = it.toString() }
+            uri?.let {
+                photoValidationError = null
+                selfieImageUrl = it.toString()
+            }
         }
 
     Scaffold(
@@ -214,7 +259,7 @@ fun CreatePostScreen(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(DarkSurface)
                                 .border(1.5.dp, FoodieOrange, RoundedCornerShape(16.dp))
-                                .clickable { takeFoodCameraLauncher.launch(null) },
+                                .clickable { launchCameraWithPermission(CaptureTarget.FOOD) },
                     ) {
                         if (foodImageUrl.isNotBlank()) {
                             AsyncImage(
@@ -223,6 +268,15 @@ fun CreatePostScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        } else {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, tint = FoodieOrange, modifier = Modifier.size(28.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("Tap to snap food", color = TextSecondary, fontSize = 12.sp)
+                            }
                         }
                         Box(
                             modifier =
@@ -245,7 +299,7 @@ fun CreatePostScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Button(
-                            onClick = { takeFoodCameraLauncher.launch(null) },
+                            onClick = { launchCameraWithPermission(CaptureTarget.FOOD) },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = FoodieOrange),
                             shape = RoundedCornerShape(10.dp),
@@ -284,7 +338,7 @@ fun CreatePostScreen(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(DarkSurface)
                                 .border(1.5.dp, FoodieGreen, RoundedCornerShape(16.dp))
-                                .clickable { takeSelfieCameraLauncher.launch(null) },
+                                .clickable { launchCameraWithPermission(CaptureTarget.SELFIE) },
                     ) {
                         if (selfieImageUrl.isNotBlank()) {
                             AsyncImage(
@@ -293,6 +347,15 @@ fun CreatePostScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        } else {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, tint = FoodieGreen, modifier = Modifier.size(26.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("Tap for selfie", color = TextSecondary, fontSize = 12.sp)
+                            }
                         }
                         Box(
                             modifier =
@@ -315,7 +378,7 @@ fun CreatePostScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Button(
-                            onClick = { takeSelfieCameraLauncher.launch(null) },
+                            onClick = { launchCameraWithPermission(CaptureTarget.SELFIE) },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = FoodieGreen),
                             shape = RoundedCornerShape(10.dp),
@@ -345,30 +408,44 @@ fun CreatePostScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Use the Camera buttons to snap live, pick from Gallery, or choose a preset:",
-                color = TextSecondary,
-                fontSize = 12.sp,
-            )
+            photoValidationError?.let { errorMsg ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = errorMsg,
+                    color = Color(0xFFFF6B6B),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
 
-            // Presets for testing
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SAMPLE_FOOD_IMAGES.forEach { (url, label) ->
-                    Box(
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (foodImageUrl == url) FoodieOrange.copy(alpha = 0.2f) else DarkSurface)
-                                .border(1.dp, if (foodImageUrl == url) FoodieOrange else DarkBorder, RoundedCornerShape(12.dp))
-                                .clickable { foodImageUrl = url }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(text = label, color = if (foodImageUrl == url) FoodieOrange else TextPrimary, fontSize = 12.sp)
+            if (isDemoMode) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Use Camera, pick from Gallery, or choose a demo preset:",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                )
+
+                // Presets for demo testing
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SAMPLE_FOOD_IMAGES.forEach { (url, label) ->
+                        Box(
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (foodImageUrl == url) FoodieOrange.copy(alpha = 0.2f) else DarkSurface)
+                                    .border(1.dp, if (foodImageUrl == url) FoodieOrange else DarkBorder, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        photoValidationError = null
+                                        foodImageUrl = url
+                                    }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(text = label, color = if (foodImageUrl == url) FoodieOrange else TextPrimary, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -799,6 +876,11 @@ fun CreatePostScreen(
             // Submit Button
             Button(
                 onClick = {
+                    if (foodImageUrl.isBlank() || selfieImageUrl.isBlank()) {
+                        photoValidationError = "Please capture or pick both a food photo and a reaction photo before publishing."
+                        return@Button
+                    }
+
                     val restaurant =
                         if (selectedFoodType == FoodType.RESTAURANT) {
                             RestaurantInfo(

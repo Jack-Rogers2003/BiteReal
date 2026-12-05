@@ -1,7 +1,12 @@
 package com.example.myapplication.ui.screens.friends
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
@@ -31,6 +38,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -48,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,17 +77,23 @@ import com.example.myapplication.ui.theme.TextTertiary
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FriendsScreen(
+    currentUser: User?,
     friends: List<User>,
     pendingRequests: List<FriendRequest>,
     currentUsername: String,
+    isLoading: Boolean = false,
     onBack: () -> Unit,
     onSendFriendRequest: (String) -> Unit,
     onAcceptRequest: (String) -> Unit,
     onDeclineRequest: (String) -> Unit,
+    onUpdateProfile: (displayName: String, bio: String, photoUri: String) -> Unit,
+    onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit,
 ) {
+    val context = LocalContext.current
     var searchUsername by remember { mutableStateOf("") }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    var showEditProfileDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = DarkBackground,
@@ -102,9 +117,9 @@ fun FriendsScreen(
                     .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
-            // Your Username Share Card
+            // Your Profile & Share Handle Card
             item {
-                Box(
+                Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -116,18 +131,92 @@ fun FriendsScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column {
-                            Text("Your BiteReal Handle", color = TextSecondary, fontSize = 12.sp)
-                            Text("@$currentUsername", color = FoodieOrange, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        AsyncImage(
+                            model =
+                                currentUser?.photoUrl?.ifBlank { null }
+                                    ?: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
+                            contentDescription = "Your profile photo",
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, FoodieOrange, CircleShape),
+                            contentScale = ContentScale.Crop,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentUser?.displayName?.ifBlank { null } ?: "@$currentUsername",
+                                color = TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "@$currentUsername",
+                                color = FoodieOrange,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (!currentUser?.bio.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = currentUser.bio,
+                                    color = TextSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                )
+                            }
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Box(
                             modifier =
                                 Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(DarkSurfaceElevated)
+                                    .border(1.dp, DarkBorder, RoundedCornerShape(10.dp))
+                                    .clickable { showEditProfileDialog = true }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit Profile",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Edit Profile", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Box(
+                            modifier =
+                                Modifier
+                                    .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(FoodieOrange.copy(alpha = 0.15f))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .clickable {
+                                        val shareIntent =
+                                            Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(
+                                                    Intent.EXTRA_TEXT,
+                                                    "Add me on BiteReal! My handle is @$currentUsername 🍽️",
+                                                )
+                                            }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share BiteReal Profile"))
+                                    }.padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text("Share Profile 🔗", color = FoodieOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
@@ -246,11 +335,114 @@ fun FriendsScreen(
 
             item {
                 Spacer(modifier = Modifier.height(24.dp))
+                OutlinedButton(
+                    onClick = onSignOut,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Sign Out", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 TextButton(onClick = { showDeleteConfirmation = true }) {
                     Text("Delete account", color = Color.Red)
                 }
             }
         }
+    }
+
+    if (showEditProfileDialog && currentUser != null) {
+        var editedName by remember(currentUser.displayName) { mutableStateOf(currentUser.displayName) }
+        var editedBio by remember(currentUser.bio) { mutableStateOf(currentUser.bio) }
+        var editedPhotoUri by remember(currentUser.photoUrl) { mutableStateOf(currentUser.photoUrl) }
+        var localProfileError by remember { mutableStateOf<String?>(null) }
+
+        val avatarPicker =
+            rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.GetContent(),
+            ) { uri: Uri? ->
+                uri?.let { editedPhotoUri = it.toString() }
+            }
+
+        AlertDialog(
+            onDismissRequest = { showEditProfileDialog = false },
+            title = { Text("Edit Profile") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AsyncImage(
+                            model =
+                                editedPhotoUri.ifBlank { null }
+                                    ?: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
+                            contentDescription = "Avatar preview",
+                            modifier =
+                                Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape),
+                            contentScale = ContentScale.Crop,
+                        )
+                        TextButton(onClick = { avatarPicker.launch("image/*") }) {
+                            Text("Change Photo")
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = editedName,
+                        onValueChange = {
+                            editedName = it
+                            localProfileError = null
+                        },
+                        label = { Text("Display Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedTextField(
+                        value = editedBio,
+                        onValueChange = {
+                            editedBio = it
+                            localProfileError = null
+                        },
+                        label = { Text("Bio") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    localProfileError?.let { err ->
+                        Text(text = err, color = Color.Red, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isLoading,
+                    onClick = {
+                        if (editedName.trim().isBlank()) {
+                            localProfileError = "Display name cannot be empty."
+                        } else {
+                            showEditProfileDialog = false
+                            onUpdateProfile(editedName.trim(), editedBio.trim(), editedPhotoUri)
+                        }
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditProfileDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showDeleteConfirmation) {

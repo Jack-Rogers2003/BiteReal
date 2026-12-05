@@ -197,6 +197,7 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
             composable(Screen.Create.route) {
                 CreatePostScreen(
                     isLoading = uiState.isLoading,
+                    isDemoMode = uiState.isDemoMode,
                     onBack = { navController.popBackStack() },
                     onSubmitPost = { foodUri, selfieUri, caption, foodType, restaurant, recipe, location ->
                         viewModel.createPost(
@@ -225,13 +226,19 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
 
             composable(Screen.Friends.route) {
                 FriendsScreen(
+                    currentUser = uiState.currentUser,
                     friends = uiState.friends,
                     pendingRequests = uiState.pendingRequests,
                     currentUsername = uiState.currentUser?.username ?: "me",
+                    isLoading = uiState.isLoading,
                     onBack = { navController.popBackStack() },
                     onSendFriendRequest = { username -> viewModel.sendFriendRequest(username) },
                     onAcceptRequest = { reqId -> viewModel.acceptFriendRequest(reqId) },
                     onDeclineRequest = { reqId -> viewModel.declineFriendRequest(reqId) },
+                    onUpdateProfile = { displayName, bio, photoUri ->
+                        viewModel.updateProfile(displayName, bio, photoUri)
+                    },
+                    onSignOut = { viewModel.signOut() },
                     onDeleteAccount = { viewModel.deleteAccount() },
                 )
             }
