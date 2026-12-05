@@ -1,6 +1,9 @@
 package com.example.myapplication.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
 import com.example.myapplication.data.model.FoodPost
@@ -15,11 +18,14 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
+import com.google.firebase.storage.StorageReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -40,6 +47,7 @@ class FirebaseFoodRepository private constructor(
     context: Context,
 ) {
     private val tag = "FirebaseFoodRepo"
+    private val appContext = context.applicationContext
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var firebaseAuth: FirebaseAuth? = null
@@ -52,12 +60,16 @@ class FirebaseFoodRepository private constructor(
     private var postsListener: ListenerRegistration? = null
     private var userPostsListener: ListenerRegistration? = null
     private var pendingRequestsListener: ListenerRegistration? = null
+    private var outgoingRequestsListener: ListenerRegistration? = null
 
     @Volatile
     private var latestAllPosts: List<FoodPost> = emptyList()
 
     val isFirebaseConfigured: Boolean
         get() = isFirebaseAvailable
+
+    private val _isDemoMode = MutableStateFlow(true)
+    val isDemoMode = _isDemoMode.asStateFlow()
 
     // State flows for real-time reactivity
     private val _currentUser = MutableStateFlow<User?>(null)
@@ -98,11 +110,17 @@ class FirebaseFoodRepository private constructor(
         }
 
         if (!isFirebaseAvailable) {
-            isDemoSession = true
+            setDemoMode(true)
             initializeSampleData()
         } else {
+            setDemoMode(false)
             restoreSignedInSession()
         }
+    }
+
+    private fun setDemoMode(demo: Boolean) {
+        isDemoSession = demo
+        _isDemoMode.value = demo || !isFirebaseAvailable
     }
 
     companion object {
@@ -187,7 +205,7 @@ class FirebaseFoodRepository private constructor(
                 displayName = firebaseUser.displayName?.ifBlank { null } ?: fallbackUsername,
                 photoUrl = firebaseUser.photoUrl?.toString() ?: "",
             )
-        isDemoSession = false
+        setDemoMode(false)
         _currentUser.value = user
         startFirestoreSync(user.uid)
     }
@@ -217,12 +235,12 @@ class FirebaseFoodRepository private constructor(
                         .set(user.toFirestoreMap())
                         .await()
                 }
-                isDemoSession = false
+                setDemoMode(false)
                 _currentUser.value = user
                 startFirestoreSync(user.uid)
                 Result.success(user)
             } else {
-                isDemoSession = true
+                setDemoMode(true)
                 initializeSampleData()
                 val user =
                     User(
@@ -269,13 +287,13 @@ class FirebaseFoodRepository private constructor(
                             ?.set(newUser.toFirestoreMap())
                             ?.await()
                     }
-                isDemoSession = false
+                setDemoMode(false)
                 _currentUser.value = user
                 startFirestoreSync(user.uid)
                 Result.success(user)
             } else {
                 // In-memory demo auth
-                isDemoSession = true
+                setDemoMode(true)
                 initializeSampleData()
                 val user =
                     sampleUsers.find { it.email.equals(trimmedEmail, ignoreCase = true) }
@@ -322,12 +340,12 @@ class FirebaseFoodRepository private constructor(
                     .document(uid)
                     .set(user.toFirestoreMap())
                     .await()
-                isDemoSession = false
+                setDemoMode(false)
                 _currentUser.value = user
                 startFirestoreSync(user.uid)
                 Result.success(user)
             } else {
-                isDemoSession = true
+                setDemoMode(true)
                 initializeSampleData()
                 val user =
                     User(
@@ -362,7 +380,7 @@ class FirebaseFoodRepository private constructor(
     suspend fun refreshCurrentUserProfile() {
         val firebaseUser = firebaseAuth?.currentUser ?: return
         val fetched = fetchUserFromFirestore(firebaseUser.uid, firebaseUser.email ?: "") ?: return
-        isDemoSession = false
+        setDemoMode(false)
         _currentUser.value = fetched
         partitionPostsForUser(fetched, latestAllPosts)
         refreshFriendsList(fetched.friendIds)
@@ -371,7 +389,7 @@ class FirebaseFoodRepository private constructor(
 
     fun signInAsGuest(demoUsername: String = "tasty_foodie") {
         stopFirestoreSync()
-        isDemoSession = true
+        setDemoMode(true)
         initializeSampleData()
         val guest =
             User(
@@ -394,7 +412,7 @@ class FirebaseFoodRepository private constructor(
         if (isFirebaseAvailable) {
             firebaseAuth?.signOut()
         }
-        isDemoSession = false
+        setDemoMode(!isFirebaseAvailable)
         latestAllPosts = emptyList()
         _currentUser.value = null
         _feedPosts.value = emptyList()
@@ -512,6 +530,53 @@ class FirebaseFoodRepository private constructor(
                             .sortedByDescending { it.timestamp }
                     _pendingRequests.value = requests
                 }
+
+        outgoingRequestsListener =
+            db
+                .collection("friendRequests")
+                .whereEqualTo("fromUserId", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w(tag, "Outgoing requests listener error: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    val docs = snapshot?.documents ?: return@addSnapshotListener
+                    val acceptedFriendIds =
+                        docs
+                            .mapNotNull { it.toObject(FriendRequest::class.java) }
+                            .filter { it.status == FriendRequestStatus.ACCEPTED && it.toUserId.isNotBlank() }
+                            .map { it.toUserId }
+                            .distinct()
+                    if (acceptedFriendIds.isNotEmpty()) {
+                        syncScope.launch {
+                            reconcileAcceptedFriends(uid, acceptedFriendIds)
+                        }
+                    }
+                }
+    }
+
+    private suspend fun reconcileAcceptedFriends(
+        uid: String,
+        acceptedFriendIds: List<String>,
+    ) {
+        val db = firestore ?: return
+        val activeUser = _currentUser.value?.takeIf { it.uid == uid } ?: return
+        val missingIds = acceptedFriendIds.filterNot { it in activeUser.friendIds }
+        if (missingIds.isEmpty()) return
+        try {
+            db
+                .collection("users")
+                .document(uid)
+                .update("friendIds", FieldValue.arrayUnion(*missingIds.toTypedArray()))
+                .await()
+            val updatedFriendIds = (activeUser.friendIds + missingIds).distinct()
+            val updatedUser = activeUser.copy(friendIds = updatedFriendIds)
+            _currentUser.value = updatedUser
+            refreshFriendsList(updatedFriendIds)
+            partitionPostsForUser(updatedUser, latestAllPosts)
+        } catch (e: Exception) {
+            Log.w(tag, "Failed to reconcile accepted friends: ${e.message}")
+        }
     }
 
     private fun stopFirestoreSync() {
@@ -523,6 +588,8 @@ class FirebaseFoodRepository private constructor(
         userPostsListener = null
         pendingRequestsListener?.remove()
         pendingRequestsListener = null
+        outgoingRequestsListener?.remove()
+        outgoingRequestsListener = null
     }
 
     private fun partitionPostsForUser(
@@ -594,7 +661,23 @@ class FirebaseFoodRepository private constructor(
         try {
             val refreshedUser = fetchUserFromFirestore(user.uid, user.email) ?: user
             _currentUser.value = refreshedUser
-            refreshFriendsList(refreshedUser.friendIds)
+
+            val outgoingSnap =
+                db
+                    .collection("friendRequests")
+                    .whereEqualTo("fromUserId", user.uid)
+                    .get()
+                    .await()
+            val acceptedIds =
+                outgoingSnap.documents
+                    .mapNotNull { it.toObject(FriendRequest::class.java) }
+                    .filter { it.status == FriendRequestStatus.ACCEPTED && it.toUserId.isNotBlank() }
+                    .map { it.toUserId }
+                    .distinct()
+            reconcileAcceptedFriends(user.uid, acceptedIds)
+
+            val activeUser = _currentUser.value ?: refreshedUser
+            refreshFriendsList(activeUser.friendIds)
 
             val postsSnap =
                 db
@@ -605,7 +688,7 @@ class FirebaseFoodRepository private constructor(
                     .await()
             val allPosts = attachSubcollectionReactions(db, postsSnap.documents.mapNotNull { it.toObject(FoodPost::class.java) })
             latestAllPosts = allPosts
-            partitionPostsForUser(refreshedUser, allPosts)
+            partitionPostsForUser(activeUser, allPosts)
 
             val ownSnap =
                 db
@@ -639,9 +722,7 @@ class FirebaseFoodRepository private constructor(
     }
 
     private suspend fun uploadImageIfLocal(
-        uid: String,
-        postId: String,
-        fileName: String,
+        storagePath: String,
         uriString: String,
     ): String {
         if (uriString.isBlank()) return ""
@@ -653,10 +734,62 @@ class FirebaseFoodRepository private constructor(
         if (isDemoSession || !isFirebaseAvailable || storage == null) {
             return uriString
         }
-        val ref = storage!!.reference.child("posts/$uid/$postId/$fileName")
-        ref.putFile(parsed).await()
+        val ref = storage!!.reference.child(storagePath)
+        val metadata = StorageMetadata.Builder().setContentType("image/jpeg").build()
+        val compressedBytes = compressImageUri(parsed)
+        if (compressedBytes != null) {
+            ref.putBytes(compressedBytes, metadata).await()
+        } else {
+            ref.putFile(parsed, metadata).await()
+        }
         return ref.downloadUrl.await().toString()
     }
+
+    private fun compressImageUri(
+        uri: Uri,
+        maxDimension: Int = 1600,
+        quality: Int = 85,
+    ): ByteArray? =
+        try {
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOptions)
+            }
+            val srcWidth = boundsOptions.outWidth
+            val srcHeight = boundsOptions.outHeight
+            if (srcWidth <= 0 || srcHeight <= 0) {
+                null
+            } else {
+                var sampleSize = 1
+                while ((srcWidth / sampleSize) > maxDimension * 2 || (srcHeight / sampleSize) > maxDimension * 2) {
+                    sampleSize *= 2
+                }
+                val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val decoded =
+                    appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, decodeOptions)
+                    } ?: return null
+                val scale = minOf(1f, maxDimension.toFloat() / maxOf(decoded.width, decoded.height))
+                val bitmap =
+                    if (scale < 1f) {
+                        val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                        val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                            if (it != decoded) decoded.recycle()
+                        }
+                    } else {
+                        decoded
+                    }
+                ByteArrayOutputStream().use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    bitmap.recycle()
+                    out.toByteArray()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Image compression skipped for $uri: ${e.message}")
+            null
+        }
 
     suspend fun createFoodPost(
         foodImageUri: String,
@@ -689,8 +822,8 @@ class FirebaseFoodRepository private constructor(
             )
 
         return try {
-            val resolvedFoodUrl = uploadImageIfLocal(user.uid, postId, "food.jpg", foodImageUri)
-            val resolvedSelfieUrl = uploadImageIfLocal(user.uid, postId, "selfie.jpg", selfieImageUri)
+            val resolvedFoodUrl = uploadImageIfLocal("posts/${user.uid}/$postId/food.jpg", foodImageUri)
+            val resolvedSelfieUrl = uploadImageIfLocal("posts/${user.uid}/$postId/selfie.jpg", selfieImageUri)
 
             val newPost =
                 FoodPost(
@@ -818,6 +951,70 @@ class FirebaseFoodRepository private constructor(
         return _userPosts.value.firstOrNull { it.userId == user.uid && it.dateString == dateString }
     }
 
+    suspend fun updateUserProfile(
+        displayName: String,
+        bio: String,
+        photoUri: String,
+    ): Result<User> {
+        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
+        val cleanDisplayName = displayName.trim()
+        val cleanBio = bio.trim()
+        if (cleanDisplayName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Display name cannot be empty."))
+        }
+        if (cleanDisplayName.length > 80) {
+            return Result.failure(IllegalArgumentException("Display name must be 80 characters or fewer."))
+        }
+        if (cleanBio.length > 240) {
+            return Result.failure(IllegalArgumentException("Bio must be 240 characters or fewer."))
+        }
+
+        return try {
+            val resolvedPhotoUrl =
+                if (photoUri.isNotBlank() && photoUri != user.photoUrl) {
+                    uploadImageIfLocal("users/${user.uid}/avatar.jpg", photoUri)
+                } else {
+                    user.photoUrl
+                }
+            val updatedUser =
+                user.copy(
+                    displayName = cleanDisplayName,
+                    bio = cleanBio,
+                    photoUrl = resolvedPhotoUrl,
+                )
+            if (!isDemoSession && isFirebaseAvailable && firestore != null) {
+                firestore!!
+                    .collection("users")
+                    .document(user.uid)
+                    .set(updatedUser.toFirestoreMap(), SetOptions.merge())
+                    .await()
+            }
+            _currentUser.value = updatedUser
+            Result.success(updatedUser)
+        } catch (e: Exception) {
+            Log.e(tag, "Profile update failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun deleteStoragePrefix(prefixRef: StorageReference) {
+        try {
+            val listResult = prefixRef.listAll().await()
+            for (item in listResult.items) {
+                try {
+                    item.delete().await()
+                } catch (e: Exception) {
+                    Log.w(tag, "Failed to delete storage item ${item.path}: ${e.message}")
+                }
+            }
+            for (subPrefix in listResult.prefixes) {
+                deleteStoragePrefix(subPrefix)
+            }
+        } catch (e: Exception) {
+            Log.w(tag, "Storage cleanup skipped for ${prefixRef.path}: ${e.message}")
+        }
+    }
+
     /**
      * Permanently deletes the signed-in user's account and app-owned data.
      *
@@ -829,6 +1026,11 @@ class FirebaseFoodRepository private constructor(
             val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
             if (!isDemoSession && isFirebaseAvailable && firebaseAuth != null && firestore != null) {
                 val db = firestore!!
+                storage?.let { firebaseStorage ->
+                    deleteStoragePrefix(firebaseStorage.reference.child("posts/${user.uid}"))
+                    deleteStoragePrefix(firebaseStorage.reference.child("users/${user.uid}"))
+                }
+
                 val posts =
                     db
                         .collection("posts")
@@ -847,10 +1049,33 @@ class FirebaseFoodRepository private constructor(
                         reactionBatch.commit().await()
                     }
                 }
-                val batch = db.batch()
-                posts.documents.forEach { batch.delete(it.reference) }
-                batch.delete(db.collection("users").document(user.uid))
-                batch.commit().await()
+
+                val outgoingReqs =
+                    db
+                        .collection("friendRequests")
+                        .whereEqualTo("fromUserId", user.uid)
+                        .get()
+                        .await()
+                val incomingReqs =
+                    db
+                        .collection("friendRequests")
+                        .whereEqualTo("toUserId", user.uid)
+                        .get()
+                        .await()
+
+                val allRefsToDelete =
+                    (
+                        posts.documents.map { it.reference } +
+                            outgoingReqs.documents.map { it.reference } +
+                            incomingReqs.documents.map { it.reference } +
+                            db.collection("users").document(user.uid)
+                    ).distinctBy { it.path }
+
+                allRefsToDelete.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it) }
+                    batch.commit().await()
+                }
                 firebaseAuth!!.currentUser?.delete()?.await()
             }
             signOut()
@@ -866,11 +1091,78 @@ class FirebaseFoodRepository private constructor(
 
     suspend fun sendFriendRequest(targetUsername: String): Result<String> {
         val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
-        if (targetUsername.equals(user.username, ignoreCase = true)) {
+        val cleanUsername = targetUsername.trim().removePrefix("@").lowercase()
+        if (cleanUsername.isBlank()) {
+            return Result.failure(IllegalArgumentException("Please enter a username."))
+        }
+        if (cleanUsername == user.username.lowercase()) {
             return Result.failure(IllegalArgumentException("You cannot add yourself as a friend!"))
         }
 
-        val target = sampleUsers.find { it.username.equals(targetUsername, ignoreCase = true) }
+        if (!isDemoSession && isFirebaseAvailable && firestore != null) {
+            return try {
+                val db = firestore!!
+                val userQuery =
+                    db
+                        .collection("users")
+                        .whereEqualTo("username", cleanUsername)
+                        .limit(1)
+                        .get()
+                        .await()
+                val targetDoc =
+                    userQuery.documents.firstOrNull()
+                        ?: return Result.failure(IllegalArgumentException("User @$cleanUsername was not found."))
+                val target =
+                    targetDoc.toObject(User::class.java)
+                        ?: return Result.failure(IllegalArgumentException("User @$cleanUsername was not found."))
+
+                if (target.uid == user.uid) {
+                    return Result.failure(IllegalArgumentException("You cannot add yourself as a friend!"))
+                }
+                if (user.friendIds.contains(target.uid)) {
+                    return Result.failure(IllegalArgumentException("You are already friends with @$cleanUsername!"))
+                }
+                if (_pendingRequests.value.any { it.fromUserId == target.uid && it.status == FriendRequestStatus.PENDING }) {
+                    return Result.failure(IllegalArgumentException("@$cleanUsername already sent you a request — accept it below!"))
+                }
+
+                val existingOutgoing =
+                    db
+                        .collection("friendRequests")
+                        .whereEqualTo("fromUserId", user.uid)
+                        .get()
+                        .await()
+                val alreadyPending =
+                    existingOutgoing.documents
+                        .mapNotNull { it.toObject(FriendRequest::class.java) }
+                        .any { it.toUserId == target.uid && it.status == FriendRequestStatus.PENDING }
+                if (alreadyPending) {
+                    return Result.failure(IllegalArgumentException("Friend request already sent to @$cleanUsername."))
+                }
+
+                val req =
+                    FriendRequest(
+                        id = UUID.randomUUID().toString(),
+                        fromUserId = user.uid,
+                        fromUsername = user.username,
+                        fromDisplayName = user.displayName,
+                        fromPhotoUrl = user.photoUrl,
+                        toUserId = target.uid,
+                        status = FriendRequestStatus.PENDING,
+                    )
+                db
+                    .collection("friendRequests")
+                    .document(req.id)
+                    .set(req)
+                    .await()
+                Result.success("Friend request sent to @$cleanUsername!")
+            } catch (e: Exception) {
+                Log.e(tag, "Failed to send friend request: ${e.message}", e)
+                Result.failure(e)
+            }
+        }
+
+        val target = sampleUsers.find { it.username.equals(cleanUsername, ignoreCase = true) }
         val req =
             FriendRequest(
                 id = UUID.randomUUID().toString(),
@@ -885,15 +1177,43 @@ class FirebaseFoodRepository private constructor(
         val pending = _pendingRequests.value.toMutableList()
         pending.add(req)
         _pendingRequests.value = pending
-        return Result.success("Friend request sent to @$targetUsername!")
+        return Result.success("Friend request sent to @$cleanUsername!")
     }
 
     suspend fun acceptFriendRequest(requestId: String): Result<Unit> {
+        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
         val request =
             _pendingRequests.value.find { it.id == requestId }
                 ?: return Result.failure(IllegalStateException("Request not found"))
 
-        // Add to friends
+        if (!isDemoSession && isFirebaseAvailable && firestore != null) {
+            return try {
+                val db = firestore!!
+                db
+                    .collection("friendRequests")
+                    .document(requestId)
+                    .update("status", FriendRequestStatus.ACCEPTED.name)
+                    .await()
+                db
+                    .collection("users")
+                    .document(user.uid)
+                    .update("friendIds", FieldValue.arrayUnion(request.fromUserId))
+                    .await()
+
+                val updatedFriendIds = (user.friendIds + request.fromUserId).distinct()
+                val updatedUser = user.copy(friendIds = updatedFriendIds)
+                _currentUser.value = updatedUser
+                _pendingRequests.value = _pendingRequests.value.filterNot { it.id == requestId }
+                refreshFriendsList(updatedFriendIds)
+                partitionPostsForUser(updatedUser, latestAllPosts)
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Log.e(tag, "Failed to accept friend request: ${e.message}", e)
+                Result.failure(e)
+            }
+        }
+
+        // Demo mode in-memory update
         val newFriend =
             sampleUsers.find { it.uid == request.fromUserId } ?: User(
                 uid = request.fromUserId,
@@ -908,13 +1228,29 @@ class FirebaseFoodRepository private constructor(
             _friends.value = currentFriends
         }
 
-        // Remove from pending
         _pendingRequests.value = _pendingRequests.value.filterNot { it.id == requestId }
         return Result.success(Unit)
     }
 
-    suspend fun declineFriendRequest(requestId: String) {
-        _pendingRequests.value = _pendingRequests.value.filterNot { it.id == requestId }
+    suspend fun declineFriendRequest(requestId: String): Result<Unit> {
+        val previousPending = _pendingRequests.value
+        _pendingRequests.value = previousPending.filterNot { it.id == requestId }
+
+        if (!isDemoSession && isFirebaseAvailable && firestore != null) {
+            return try {
+                firestore!!
+                    .collection("friendRequests")
+                    .document(requestId)
+                    .update("status", FriendRequestStatus.DECLINED.name)
+                    .await()
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Log.e(tag, "Failed to decline friend request: ${e.message}", e)
+                _pendingRequests.value = previousPending
+                Result.failure(e)
+            }
+        }
+        return Result.success(Unit)
     }
 
     private fun User.toFirestoreMap(): Map<String, Any> =
