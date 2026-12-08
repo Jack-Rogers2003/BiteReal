@@ -10,7 +10,7 @@ rules_version = '2';
 //   - uid: string (required, matches userId, immutable)
 //   - username: string (required, 1..40 chars)
 //   - displayName: string (required, 0..80 chars)
-//   - photoUrl: string (optional, <= 1024 chars)
+//   - photoUrl: string (optional, <= 160000 chars)
 //   - bio: string (optional, <= 240 chars)
 //   - streakCount: int (required, >= 0)
 //   - friendIds: list<string> (required, <= 500 entries)
@@ -24,9 +24,9 @@ rules_version = '2';
 //   - userId: string (required, matches auth.uid on create, immutable)
 //   - username: string (required, 1..40 chars)
 //   - userDisplayName: string (optional, <= 80 chars)
-//   - userPhotoUrl: string (optional, <= 1024 chars)
-//   - foodImageUrl: string (required, <= 2048 chars)
-//   - selfieImageUrl: string (optional, <= 2048 chars)
+//   - userPhotoUrl: string (optional, <= 160000 chars)
+//   - foodImageUrl: string (required, <= 380000 chars)
+//   - selfieImageUrl: string (optional, <= 180000 chars)
 //   - timestamp: int (required, > 0)
 //   - dateString: string (required, YYYY-MM-DD)
 //   - isLate: bool (required)
@@ -82,7 +82,7 @@ service cloud.firestore {
              data.uid == userId &&
              data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
              data.displayName is string && data.displayName.size() <= 80 &&
-             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 2048)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 160000)) &&
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 240)) &&
              data.streakCount is int && data.streakCount >= 0 &&
              data.friendIds is list && data.friendIds.size() <= 500 &&
@@ -100,8 +100,9 @@ service cloud.firestore {
              data.id is string && data.id.size() > 0 && data.id.size() <= 100 &&
              data.userId is string &&
              data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
-             data.foodImageUrl is string && data.foodImageUrl.size() > 0 && data.foodImageUrl.size() <= 2048 &&
-             (!('selfieImageUrl' in data) || (data.selfieImageUrl is string && data.selfieImageUrl.size() <= 2048)) &&
+             (!('userPhotoUrl' in data) || (data.userPhotoUrl is string && data.userPhotoUrl.size() <= 160000)) &&
+             data.foodImageUrl is string && data.foodImageUrl.size() > 0 && data.foodImageUrl.size() <= 380000 &&
+             (!('selfieImageUrl' in data) || (data.selfieImageUrl is string && data.selfieImageUrl.size() <= 180000)) &&
              data.timestamp is int && data.timestamp > 0 &&
              data.dateString is string && data.dateString.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
              data.isLate is bool &&
@@ -128,6 +129,7 @@ service cloud.firestore {
              data.fromUserId is string && data.fromUserId.size() > 0 &&
              data.toUserId is string && data.toUserId.size() > 0 &&
              data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 40 &&
+             (!('fromPhotoUrl' in data) || (data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 160000)) &&
              data.status in ['PENDING', 'ACCEPTED', 'DECLINED'] &&
              data.timestamp is int && data.timestamp > 0;
     }

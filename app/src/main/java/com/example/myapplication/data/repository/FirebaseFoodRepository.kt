@@ -3,8 +3,12 @@ package com.example.myapplication.data.repository
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
+import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import com.example.myapplication.data.model.FoodPost
 import com.example.myapplication.data.model.FoodReaction
@@ -23,9 +27,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.StorageMetadata
-import com.google.firebase.storage.StorageReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -52,7 +54,6 @@ class FirebaseFoodRepository private constructor(
 
     private var firebaseAuth: FirebaseAuth? = null
     private var firestore: FirebaseFirestore? = null
-    private var storage: FirebaseStorage? = null
     private var isFirebaseAvailable = false
     private var isDemoSession = false
 
@@ -98,7 +99,6 @@ class FirebaseFoodRepository private constructor(
             if (FirebaseApp.getApps(context).isNotEmpty()) {
                 firebaseAuth = FirebaseAuth.getInstance()
                 firestore = FirebaseFirestore.getInstance()
-                storage = FirebaseStorage.getInstance()
                 isFirebaseAvailable = true
                 Log.d(tag, "Firebase initialized successfully.")
             } else {
@@ -224,7 +224,11 @@ class FirebaseFoodRepository private constructor(
                     existing ?: User(
                         uid = uid,
                         email = email,
-                        username = (firebaseUser.displayName?.replace(" ", "_")?.lowercase() ?: email.substringBefore("@")),
+                        username =
+                            (
+                                firebaseUser.displayName?.replace(" ", "_")?.lowercase()
+                                    ?: email.substringBefore("@").lowercase()
+                            ).ifBlank { "foodie" },
                         displayName = firebaseUser.displayName ?: email.substringBefore("@"),
                         photoUrl = firebaseUser.photoUrl?.toString() ?: "",
                     )
@@ -275,7 +279,7 @@ class FirebaseFoodRepository private constructor(
                     fetchUserFromFirestore(uid, resolvedEmail) ?: User(
                         uid = uid,
                         email = resolvedEmail,
-                        username = trimmedEmail.substringBefore("@"),
+                        username = trimmedEmail.substringBefore("@").lowercase().ifBlank { "foodie" },
                         displayName =
                             firebaseUser.displayName?.ifBlank { null }
                                 ?: trimmedEmail.substringBefore("@").replaceFirstChar { it.uppercase() },
@@ -473,7 +477,7 @@ class FirebaseFoodRepository private constructor(
             db
                 .collection("posts")
                 .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(100)
+                .limit(40)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) {
                         Log.w(tag, "Posts listener error: ${error.message}")
@@ -683,7 +687,7 @@ class FirebaseFoodRepository private constructor(
                 db
                     .collection("posts")
                     .orderBy("timestamp", Query.Direction.DESCENDING)
-                    .limit(100)
+                    .limit(40)
                     .get()
                     .await()
             val allPosts = attachSubcollectionReactions(db, postsSnap.documents.mapNotNull { it.toObject(FoodPost::class.java) })
@@ -722,35 +726,46 @@ class FirebaseFoodRepository private constructor(
     }
 
     private suspend fun uploadImageIfLocal(
-        storagePath: String,
         uriString: String,
+        maxDimension: Int,
+        maxBase64Chars: Int,
     ): String {
         if (uriString.isBlank()) return ""
         val parsed = uriString.toUri()
         val scheme = parsed.scheme.orEmpty()
-        if (scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)) {
+        if (
+            scheme.equals("http", ignoreCase = true) ||
+            scheme.equals("https", ignoreCase = true) ||
+            scheme.equals("data", ignoreCase = true)
+        ) {
             return uriString
         }
-        if (isDemoSession || !isFirebaseAvailable || storage == null) {
+        if (isDemoSession || !isFirebaseAvailable) {
             return uriString
         }
-        val ref = storage!!.reference.child(storagePath)
-        val metadata = StorageMetadata.Builder().setContentType("image/jpeg").build()
-        val compressedBytes = compressImageUri(parsed)
-        if (compressedBytes != null) {
-            ref.putBytes(compressedBytes, metadata).await()
-        } else {
-            ref.putFile(parsed, metadata).await()
+        return withContext(Dispatchers.IO) {
+            encodeImageToDataUri(
+                uri = parsed,
+                maxDimension = maxDimension,
+                maxBase64Chars = maxBase64Chars,
+            ) ?: throw IllegalStateException("Unable to read or compress image.")
         }
-        return ref.downloadUrl.await().toString()
     }
 
-    private fun compressImageUri(
+    private fun encodeImageToDataUri(
         uri: Uri,
-        maxDimension: Int = 1600,
-        quality: Int = 85,
-    ): ByteArray? =
+        maxDimension: Int,
+        maxBase64Chars: Int,
+    ): String? =
         try {
+            val orientation =
+                appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+                } ?: ExifInterface.ORIENTATION_NORMAL
+
             val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             appContext.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, boundsOptions)
@@ -769,27 +784,78 @@ class FirebaseFoodRepository private constructor(
                     appContext.contentResolver.openInputStream(uri)?.use { stream ->
                         BitmapFactory.decodeStream(stream, null, decodeOptions)
                     } ?: return null
-                val scale = minOf(1f, maxDimension.toFloat() / maxOf(decoded.width, decoded.height))
-                val bitmap =
-                    if (scale < 1f) {
-                        val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
-                        val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
-                        Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
-                            if (it != decoded) decoded.recycle()
+
+                val oriented = applyExifOrientation(decoded, orientation)
+                var currentBitmap = scaleBitmapToMaxDimension(oriented, maxDimension)
+                val qualitySteps = listOf(76, 62, 48, 36)
+                var encodedResult: String? = null
+
+                for (scalePass in 0..2) {
+                    for (quality in qualitySteps) {
+                        val jpegBytes =
+                            ByteArrayOutputStream().use { out ->
+                                currentBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                                out.toByteArray()
+                            }
+                        val dataUri = "data:image/jpeg;base64," + Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+                        if (dataUri.length <= maxBase64Chars) {
+                            encodedResult = dataUri
+                            break
                         }
-                    } else {
-                        decoded
                     }
-                ByteArrayOutputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                    bitmap.recycle()
-                    out.toByteArray()
+                    if (encodedResult != null || scalePass == 2) break
+                    val nextMax = (maxOf(currentBitmap.width, currentBitmap.height) * 0.7f).toInt().coerceAtLeast(160)
+                    val shrunk = scaleBitmapToMaxDimension(currentBitmap, nextMax)
+                    if (shrunk != currentBitmap) currentBitmap.recycle()
+                    currentBitmap = shrunk
                 }
+
+                currentBitmap.recycle()
+                encodedResult
             }
         } catch (e: Exception) {
-            Log.w(tag, "Image compression skipped for $uri: ${e.message}")
+            Log.w(tag, "Image compression failed for $uri: ${e.message}")
             null
         }
+
+    private fun scaleBitmapToMaxDimension(
+        bitmap: Bitmap,
+        maxDimension: Int,
+    ): Bitmap {
+        val scale = minOf(1f, maxDimension.toFloat() / maxOf(bitmap.width, bitmap.height))
+        if (scale >= 1f) return bitmap
+        val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        return bitmap.scale(targetW, targetH).also {
+            if (it != bitmap) bitmap.recycle()
+        }
+    }
+
+    private fun applyExifOrientation(
+        bitmap: Bitmap,
+        orientation: Int,
+    ): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.preScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+            if (it != bitmap) bitmap.recycle()
+        }
+    }
 
     suspend fun createFoodPost(
         foodImageUri: String,
@@ -822,8 +888,21 @@ class FirebaseFoodRepository private constructor(
             )
 
         return try {
-            val resolvedFoodUrl = uploadImageIfLocal("posts/${user.uid}/$postId/food.jpg", foodImageUri)
-            val resolvedSelfieUrl = uploadImageIfLocal("posts/${user.uid}/$postId/selfie.jpg", selfieImageUri)
+            val resolvedFoodUrl =
+                uploadImageIfLocal(
+                    uriString = foodImageUri,
+                    maxDimension = 768,
+                    maxBase64Chars = 300_000,
+                )
+            val resolvedSelfieUrl =
+                uploadImageIfLocal(
+                    uriString = selfieImageUri,
+                    maxDimension = 420,
+                    maxBase64Chars = 130_000,
+                )
+
+            val cleanCaption = caption.trim().take(500)
+            val cleanLocation = locationTag.trim().take(120)
 
             val newPost =
                 FoodPost(
@@ -838,11 +917,11 @@ class FirebaseFoodRepository private constructor(
                     dateString = today,
                     isLate = isLate,
                     lateMinutes = lateMinutes,
-                    caption = caption,
+                    caption = cleanCaption,
                     foodType = foodType,
                     restaurantInfo = if (foodType == FoodType.RESTAURANT) restaurantInfo else null,
                     recipeInfo = if (foodType == FoodType.HOMEMADE) recipeInfo else null,
-                    locationTag = locationTag,
+                    locationTag = cleanLocation,
                 )
 
             val updatedUser =
@@ -972,7 +1051,11 @@ class FirebaseFoodRepository private constructor(
         return try {
             val resolvedPhotoUrl =
                 if (photoUri.isNotBlank() && photoUri != user.photoUrl) {
-                    uploadImageIfLocal("users/${user.uid}/avatar.jpg", photoUri)
+                    uploadImageIfLocal(
+                        uriString = photoUri,
+                        maxDimension = 360,
+                        maxBase64Chars = 110_000,
+                    )
                 } else {
                     user.photoUrl
                 }
@@ -997,24 +1080,6 @@ class FirebaseFoodRepository private constructor(
         }
     }
 
-    private suspend fun deleteStoragePrefix(prefixRef: StorageReference) {
-        try {
-            val listResult = prefixRef.listAll().await()
-            for (item in listResult.items) {
-                try {
-                    item.delete().await()
-                } catch (e: Exception) {
-                    Log.w(tag, "Failed to delete storage item ${item.path}: ${e.message}")
-                }
-            }
-            for (subPrefix in listResult.prefixes) {
-                deleteStoragePrefix(subPrefix)
-            }
-        } catch (e: Exception) {
-            Log.w(tag, "Storage cleanup skipped for ${prefixRef.path}: ${e.message}")
-        }
-    }
-
     /**
      * Permanently deletes the signed-in user's account and app-owned data.
      *
@@ -1026,10 +1091,6 @@ class FirebaseFoodRepository private constructor(
             val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
             if (!isDemoSession && isFirebaseAvailable && firebaseAuth != null && firestore != null) {
                 val db = firestore!!
-                storage?.let { firebaseStorage ->
-                    deleteStoragePrefix(firebaseStorage.reference.child("posts/${user.uid}"))
-                    deleteStoragePrefix(firebaseStorage.reference.child("users/${user.uid}"))
-                }
 
                 val posts =
                     db

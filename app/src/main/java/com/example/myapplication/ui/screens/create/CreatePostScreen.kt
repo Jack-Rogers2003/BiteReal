@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,13 +116,13 @@ fun CreatePostScreen(
 ) {
     val context = LocalContext.current
 
-    var foodImageUrl by remember(isDemoMode) { mutableStateOf(if (isDemoMode) SAMPLE_FOOD_IMAGES[0].first else "") }
-    var selfieImageUrl by remember(isDemoMode) { mutableStateOf(if (isDemoMode) SAMPLE_SELFIE_IMAGES[0] else "") }
-    var pendingCaptureTarget by remember { mutableStateOf<CaptureTarget?>(null) }
-    var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var foodImageUrl by rememberSaveable(isDemoMode) { mutableStateOf(if (isDemoMode) SAMPLE_FOOD_IMAGES[0].first else "") }
+    var selfieImageUrl by rememberSaveable(isDemoMode) { mutableStateOf(if (isDemoMode) SAMPLE_SELFIE_IMAGES[0] else "") }
+    var pendingCaptureTargetName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPhotoUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var photoValidationError by remember { mutableStateOf<String?>(null) }
-    var caption by remember { mutableStateOf("") }
-    var selectedFoodType by remember { mutableStateOf(FoodType.QUICK_BITE) }
+    var caption by rememberSaveable { mutableStateOf("") }
+    var selectedFoodType by rememberSaveable { mutableStateOf(FoodType.QUICK_BITE) }
 
     // Restaurant details state
     var restaurantName by remember { mutableStateOf("") }
@@ -150,22 +151,24 @@ fun CreatePostScreen(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.TakePicture(),
         ) { success ->
-            val capturedUri = pendingPhotoUri
-            val target = pendingCaptureTarget
-            if (success && capturedUri != null && target != null) {
+            val capturedUri = pendingPhotoUriString
+            val target = pendingCaptureTargetName?.let { runCatching { CaptureTarget.valueOf(it) }.getOrNull() }
+            if (success && !capturedUri.isNullOrBlank() && target != null) {
                 photoValidationError = null
                 when (target) {
-                    CaptureTarget.FOOD -> foodImageUrl = capturedUri.toString()
-                    CaptureTarget.SELFIE -> selfieImageUrl = capturedUri.toString()
+                    CaptureTarget.FOOD -> foodImageUrl = capturedUri
+                    CaptureTarget.SELFIE -> selfieImageUrl = capturedUri
                 }
             }
+            pendingPhotoUriString = null
+            pendingCaptureTargetName = null
         }
 
     fun startCameraCapture(target: CaptureTarget) {
         val prefix = if (target == CaptureTarget.FOOD) "camera_food" else "camera_selfie"
         val uri = createTempPhotoUri(prefix)
-        pendingCaptureTarget = target
-        pendingPhotoUri = uri
+        pendingCaptureTargetName = target.name
+        pendingPhotoUriString = uri.toString()
         takePictureLauncher.launch(uri)
     }
 
@@ -173,10 +176,12 @@ fun CreatePostScreen(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
+            val target = pendingCaptureTargetName?.let { runCatching { CaptureTarget.valueOf(it) }.getOrNull() }
             if (granted) {
                 photoValidationError = null
-                pendingCaptureTarget?.let { startCameraCapture(it) }
+                target?.let { startCameraCapture(it) }
             } else {
+                pendingCaptureTargetName = null
                 photoValidationError = "Camera permission is required to snap live photos. You can still pick from Gallery."
             }
         }
@@ -189,7 +194,7 @@ fun CreatePostScreen(
             photoValidationError = null
             startCameraCapture(target)
         } else {
-            pendingCaptureTarget = target
+            pendingCaptureTargetName = target.name
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }

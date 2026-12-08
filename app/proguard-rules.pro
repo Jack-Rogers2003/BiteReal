@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Preserve Firestore POJO / Kotlin data classes and enums deserialized via reflection
+-keep class com.example.myapplication.data.model.** { *; }
+-keepclassmembers class com.example.myapplication.data.model.** { *; }
