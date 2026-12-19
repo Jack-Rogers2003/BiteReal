@@ -39,11 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.myapplication.data.model.FoodPost
 import com.example.myapplication.data.model.FoodType
 import com.example.myapplication.data.repository.FirebaseFoodRepository
@@ -52,6 +50,7 @@ import com.example.myapplication.ui.FeedTab
 import com.example.myapplication.ui.components.DualPhotoCard
 import com.example.myapplication.ui.components.FoodAttachmentDetails
 import com.example.myapplication.ui.components.ReactionBar
+import com.example.myapplication.ui.components.UserAvatar
 import com.example.myapplication.ui.theme.DarkBackground
 import com.example.myapplication.ui.theme.DarkBorder
 import com.example.myapplication.ui.theme.DarkSurface
@@ -149,7 +148,7 @@ fun FeedScreen(
             } else {
                 items(posts, key = { it.id }) { post ->
                     val isMyPost = post.userId == state.currentUser?.uid
-                    val shouldLock = !state.hasPostedToday && !isMyPost && state.feedTab == FeedTab.FRIENDS
+                    val shouldLock = !state.hasPostedToday && !isMyPost && (state.feedTab == FeedTab.FRIENDS)
 
                     FoodPostItem(
                         post = post,
@@ -185,7 +184,7 @@ fun FeedTopBar(
                 badge = {
                     if (state.pendingRequests.isNotEmpty()) {
                         Badge(containerColor = FoodieOrange) {
-                            Text(text = "${state.pendingRequests.size}", color = Color.White)
+                            Text(text = state.pendingRequests.size.toString(), color = Color.White)
                         }
                     }
                 },
@@ -393,15 +392,10 @@ fun FoodPostItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // User Avatar
-            AsyncImage(
-                model = post.userPhotoUrl.ifBlank { "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100" },
+            UserAvatar(
+                photoUrl = post.userPhotoUrl,
                 contentDescription = post.username,
-                modifier =
-                    Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, FoodieOrange, CircleShape),
-                contentScale = ContentScale.Crop,
+                size = 38.dp,
             )
 
             Spacer(modifier = Modifier.width(10.dp))

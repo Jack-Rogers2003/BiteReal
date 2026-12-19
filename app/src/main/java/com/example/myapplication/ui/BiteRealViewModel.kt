@@ -31,7 +31,6 @@ data class BiteRealUiState(
     val friends: List<User> = emptyList(),
     val pendingRequests: List<FriendRequest> = emptyList(),
     val hasPostedToday: Boolean = false,
-    val selectedMemory: FoodPost? = null,
     val feedTab: FeedTab = FeedTab.FRIENDS,
     val isLoading: Boolean = false,
     val authError: String? = null,
@@ -385,10 +384,6 @@ class BiteRealViewModel(
                 _uiState.update { it.copy(message = err.message ?: "Failed to decline request") }
             }
         }
-    }
-
-    fun selectMemory(post: FoodPost?) {
-        _uiState.update { it.copy(selectedMemory = post) }
     }
 
     private fun refreshMemories() {

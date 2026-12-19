@@ -4,16 +4,30 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.services)
     alias(libs.plugins.spotless)
+    alias(libs.plugins.detekt)
 }
 
 spotless {
     kotlin {
         target("**/*.kt")
         targetExclude("**/build/**")
-        ktlint("1.3.1")
+        ktlint("1.8.0")
         trimTrailingWhitespace()
         endWithNewline()
     }
+    kotlinGradle {
+        target("*.gradle.kts")
+        ktlint("1.8.0")
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    allRules = false
+    parallel = true
+    config.setFrom(rootProject.file("config/detekt/detekt.yml"))
 }
 
 val releaseStoreFile = providers.environmentVariable("BITEREAL_RELEASE_STORE_FILE").orNull?.takeIf { it.isNotBlank() }
@@ -24,9 +38,10 @@ val releaseKeyPassword = providers.environmentVariable("BITEREAL_RELEASE_KEY_PAS
 android {
     namespace = "com.example.myapplication"
     compileSdk {
-        version = release(37) {
-            minorApiLevel = 2
-        }
+        version =
+            release(37) {
+                minorApiLevel = 2
+            }
     }
 
     defaultConfig {
@@ -59,7 +74,7 @@ android {
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
         }
     }
@@ -71,9 +86,11 @@ android {
         compose = true
     }
     lint {
-        abortOnError = false
+        abortOnError = true
         checkReleaseBuilds = false
+        checkTestSources = true
         warningsAsErrors = false
+        disable += listOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
     }
 }
 
@@ -85,6 +102,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
@@ -101,7 +119,6 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
-    implementation(libs.firebase.storage)
     implementation(libs.play.services.auth)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,10 +28,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,7 +67,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-data class CalendarDay(
+private data class CalendarDay(
     val dayNumber: Int,
     val dateString: String,
     val post: FoodPost?,
@@ -81,18 +81,22 @@ fun MemoriesScreen(
     onBack: () -> Unit,
 ) {
     var selectedPost by remember { mutableStateOf<FoodPost?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState =
+        rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
 
     // Build the last 14 days calendar
     val calendarDays =
         remember(memories) {
             val list = mutableListOf<CalendarDay>()
             val cal = Calendar.getInstance()
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
-            for (i in 0 until 14) {
+            repeat(14) {
                 val dateStr = sdf.format(cal.time)
-                val dayNum = cal.get(Calendar.DAY_OF_MONTH)
+                val dayNum = cal[Calendar.DAY_OF_MONTH]
                 val matchingPost = memories.find { it.dateString == dateStr }
                 list.add(CalendarDay(dayNumber = dayNum, dateString = dateStr, post = matchingPost))
                 cal.add(Calendar.DAY_OF_YEAR, -1)
@@ -259,7 +263,7 @@ fun StreakSummaryCard(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "$totalMemories", color = FoodieOrange, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(text = totalMemories.toString(), color = FoodieOrange, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text(text = "Total Bites", color = TextSecondary, fontSize = 10.sp)
                 }
             }
@@ -268,7 +272,7 @@ fun StreakSummaryCard(
 }
 
 @Composable
-fun CalendarGrid(
+private fun CalendarGrid(
     days: List<CalendarDay>,
     onDayClick: (CalendarDay) -> Unit,
 ) {
@@ -306,9 +310,10 @@ fun CalendarGrid(
                                 ).clickable(enabled = hasPost) { onDayClick(day) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (hasPost && day.post.foodImageUrl.isNotBlank() == true) {
+                        val post = day.post
+                        if (post != null && post.foodImageUrl.isNotBlank()) {
                             AsyncImage(
-                                model = day.post.foodImageUrl,
+                                model = post.foodImageUrl,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier =
