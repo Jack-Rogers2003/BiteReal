@@ -38,22 +38,6 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.launch
 
-sealed class Screen(
-    val route: String,
-) {
-    data object Auth : Screen("auth")
-
-    data object Privacy : Screen("privacy")
-
-    data object Feed : Screen("feed")
-
-    data object Create : Screen("create")
-
-    data object Memories : Screen("memories")
-
-    data object Friends : Screen("friends")
-}
-
 @SuppressLint("DiscouragedApi")
 @Composable
 fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {

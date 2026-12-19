@@ -55,7 +55,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                     """
                     BiteReal Privacy Policy
 
-                    BiteReal uses Firebase Authentication, Cloud Firestore, and Firebase Storage to provide account sign-in, profiles, food posts, reactions, friend relationships, and image storage.
+                    BiteReal uses Firebase Authentication and Cloud Firestore to provide account sign-in, profiles, food posts, reactions, and friend relationships.
 
                     Information we process
                     We process your email address, display name, username, profile photo, food photos, captions, reactions, friend relationships, and optional restaurant or location details that you choose to submit. Google sign-in may provide your name, email address, and profile photo.

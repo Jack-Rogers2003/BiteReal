@@ -6,7 +6,7 @@ Replace the placeholders in this document with the legal developer name, contact
 
 BiteReal processes email addresses, display names, usernames, profile photos, food photos, captions, reactions, friend relationships, and optional restaurant or location details submitted by users. Google Sign-In may provide a user's name, email address, and profile photo.
 
-Firebase Authentication, Cloud Firestore, Firebase Storage, Google Play services, and Coil may process information required to provide their respective services. Review each provider's current terms and privacy documentation before completing Google Play's Data safety form.
+Firebase Authentication, Cloud Firestore, Google Play services, and Coil may process information required to provide their respective services. Review each provider's current terms and privacy documentation before completing Google Play's Data safety form.
 
 ## Use
 

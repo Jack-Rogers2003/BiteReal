@@ -6,13 +6,16 @@ on:
   pull_request:
     branches: [ "main", "master", "develop" ]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   code-quality:
-    name: Code Quality & Style (Spotless + Ktlint)
+    name: Code Quality & Static Analysis (Spotless + Detekt)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -30,11 +33,20 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Verify Code Style (Spotless)
-        run: ./gradlew spotlessCheck --stacktrace
+      - name: Verify Code Style & Static Analysis
+        run: ./gradlew spotlessCheck detekt --stacktrace
+
+      - name: Upload Detekt Reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: detekt-reports
+          path: app/build/reports/detekt/
+          if-no-files-found: ignore
+          retention-days: 7
 
   unit-tests:
-    name: Unit Tests & Lint
+    name: Unit Tests, Smoke Compile & Android Lint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -58,18 +70,22 @@ jobs:
             echo '{"project_info":{"project_number":"123","project_id":"ci-test","storage_bucket":"ci.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:123:android:ci","android_client_info":{"package_name":"com.example.myapplication"}},"oauth_client":[],"api_key":[{"current_key":"dummy"}],"services":{}}],"configuration_version":"1"}' > app/google-services.json
           fi
 
-      - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Run Unit Tests & Compile Instrumented Tests
+        run: ./gradlew testDebugUnitTest compileDebugAndroidTestKotlin --stacktrace
 
       - name: Run Android Lint
         run: ./gradlew lintDebug --stacktrace
 
-      - name: Upload Test Reports
+      - name: Upload Test & Lint Reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          name: test-and-lint-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.sarif
+          if-no-files-found: ignore
           retention-days: 7
 
   build-apk:

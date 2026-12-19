@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -55,14 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.myapplication.data.model.FriendRequest
 import com.example.myapplication.data.model.User
+import com.example.myapplication.ui.components.UserAvatar
 import com.example.myapplication.ui.theme.DarkBackground
 import com.example.myapplication.ui.theme.DarkBorder
 import com.example.myapplication.ui.theme.DarkSurface
@@ -74,7 +72,6 @@ import com.example.myapplication.ui.theme.TextPrimary
 import com.example.myapplication.ui.theme.TextSecondary
 import com.example.myapplication.ui.theme.TextTertiary
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FriendsScreen(
     currentUser: User?,
@@ -132,17 +129,10 @@ fun FriendsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AsyncImage(
-                            model =
-                                currentUser?.photoUrl?.ifBlank { null }
-                                    ?: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
+                        UserAvatar(
+                            photoUrl = currentUser?.photoUrl,
                             contentDescription = "Your profile photo",
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .border(1.5.dp, FoodieOrange, CircleShape),
-                            contentScale = ContentScale.Crop,
+                            size = 48.dp,
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -379,16 +369,11 @@ fun FriendsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        AsyncImage(
-                            model =
-                                editedPhotoUri.ifBlank { null }
-                                    ?: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
+                        UserAvatar(
+                            photoUrl = editedPhotoUri,
                             contentDescription = "Avatar preview",
-                            modifier =
-                                Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape),
-                            contentScale = ContentScale.Crop,
+                            size = 52.dp,
+                            borderColor = null,
                         )
                         TextButton(onClick = { avatarPicker.launch("image/*") }) {
                             Text("Change Photo")
@@ -490,14 +475,11 @@ fun PendingRequestCard(
                 .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(
-            model = request.fromPhotoUrl.ifBlank { "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=100" },
+        UserAvatar(
+            photoUrl = request.fromPhotoUrl,
             contentDescription = request.fromUsername,
-            modifier =
-                Modifier
-                    .size(42.dp)
-                    .clip(CircleShape),
-            contentScale = ContentScale.Crop,
+            size = 42.dp,
+            borderColor = null,
         )
 
         Spacer(modifier = Modifier.width(10.dp))
@@ -546,14 +528,11 @@ fun FriendItemCard(friend: User) {
                 .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(
-            model = friend.photoUrl.ifBlank { "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100" },
+        UserAvatar(
+            photoUrl = friend.photoUrl,
             contentDescription = friend.username,
-            modifier =
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape),
-            contentScale = ContentScale.Crop,
+            size = 44.dp,
+            borderColor = null,
         )
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -587,7 +566,7 @@ fun FriendItemCard(friend: User) {
                     modifier = Modifier.size(14.dp),
                 )
                 Spacer(modifier = Modifier.width(2.dp))
-                Text(text = "${friend.streakCount}", color = StreakFire, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(text = friend.streakCount.toString(), color = StreakFire, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
         }
     }

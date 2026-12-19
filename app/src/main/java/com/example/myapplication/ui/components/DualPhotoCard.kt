@@ -45,9 +45,9 @@ import com.example.myapplication.ui.theme.FoodieOrange
 fun DualPhotoCard(
     mainImageUrl: String,
     secondaryImageUrl: String,
+    modifier: Modifier = Modifier,
     isLocked: Boolean = false,
     onUnlockClick: () -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     var isSwapped by remember { mutableStateOf(false) }
 
