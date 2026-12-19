@@ -2,7 +2,7 @@ package com.example.myapplication.data.repository
 
 import android.content.Context
 import android.util.Log
-import androidx.core.net.toUri
+import com.example.myapplication.data.model.BlockedUser
 import com.example.myapplication.data.model.FoodPost
 import com.example.myapplication.data.model.FoodReaction
 import com.example.myapplication.data.model.FoodType
@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -71,6 +70,9 @@ class FirebaseFoodRepository private constructor(
 
     private val _pendingRequests = MutableStateFlow<List<FriendRequest>>(emptyList())
     val pendingRequests = _pendingRequests.asStateFlow()
+
+    private val _blockedUsers = MutableStateFlow<List<BlockedUser>>(emptyList())
+    val blockedUsers = _blockedUsers.asStateFlow()
 
     private val _hasPostedToday = MutableStateFlow(false)
     val hasPostedToday = _hasPostedToday.asStateFlow()
@@ -271,6 +273,7 @@ class FirebaseFoodRepository private constructor(
         _userPosts.value = emptyList()
         _friends.value = emptyList()
         _pendingRequests.value = emptyList()
+        _blockedUsers.value = emptyList()
         _hasPostedToday.value = false
     }
 
@@ -289,6 +292,10 @@ class FirebaseFoodRepository private constructor(
                 if (previousFriendIds != hydratedUser.friendIds || _friends.value.isEmpty()) {
                     syncScope.launch { refreshFriendsList(hydratedUser.friendIds) }
                 }
+            },
+            onBlockedUsersUpdated = { blocked ->
+                _blockedUsers.value = blocked
+                _currentUser.value?.let { partitionPostsForUser(it, latestAllPosts) }
             },
             onAllPostsUpdated = { postsWithReactions ->
                 latestAllPosts = postsWithReactions
@@ -334,9 +341,11 @@ class FirebaseFoodRepository private constructor(
         user: User,
         allPosts: List<FoodPost>,
     ) {
+        val blockedIds = ModerationLogic.toBlockedUserIds(_blockedUsers.value)
+        val visiblePosts = ModerationLogic.filterOutBlockedPosts(allPosts, blockedIds)
         val friendSet = user.friendIds.toSet()
-        _feedPosts.value = allPosts.filter { it.userId == user.uid || it.userId in friendSet }
-        _discoveryPosts.value = allPosts.filter { it.userId != user.uid && it.userId !in friendSet }
+        _feedPosts.value = visiblePosts.filter { it.userId == user.uid || it.userId in friendSet }
+        _discoveryPosts.value = visiblePosts.filter { it.userId != user.uid && it.userId !in friendSet }
     }
 
     private suspend fun refreshFriendsList(friendIds: List<String>) {
@@ -356,6 +365,7 @@ class FirebaseFoodRepository private constructor(
             val snapshot = FirestoreOperations.fetchRefreshSnapshot(db, user)
             _currentUser.value = snapshot.user
             _friends.value = snapshot.friends
+            _blockedUsers.value = snapshot.blockedUsers
             latestAllPosts = snapshot.allPosts
             partitionPostsForUser(snapshot.user, snapshot.allPosts)
             _userPosts.value = snapshot.ownPosts
@@ -376,25 +386,6 @@ class FirebaseFoodRepository private constructor(
                 _userPosts.value.any { it.userId == userId && it.dateString == today } ||
                 _currentUser.value?.let { it.uid == userId && it.lastPostDate == today } == true
         _hasPostedToday.value = hasPosted
-    }
-
-    private suspend fun uploadImageIfLocal(
-        uriString: String,
-        maxDimension: Int,
-        maxBase64Chars: Int,
-    ): String {
-        if (uriString.isBlank() || ImageDataUriEncoder.isRemoteOrDataUri(uriString) || !isCloudSyncActive) {
-            return uriString
-        }
-        val parsedUri = uriString.toUri()
-        return withContext(Dispatchers.IO) {
-            ImageDataUriEncoder.encode(
-                context = appContext,
-                uri = parsedUri,
-                maxDimension = maxDimension,
-                maxBase64Chars = maxBase64Chars,
-            ) ?: error("Unable to read or compress image.")
-        }
     }
 
     suspend fun createFoodPost(
@@ -426,26 +417,27 @@ class FirebaseFoodRepository private constructor(
             )
 
         return try {
-            val resolvedFoodUrl = uploadImageIfLocal(foodImageUri, maxDimension = 768, maxBase64Chars = 300_000)
-            val resolvedSelfieUrl = uploadImageIfLocal(selfieImageUri, maxDimension = 420, maxBase64Chars = 130_000)
+            val resolvedFoodUrl =
+                if (isCloudSyncActive) ImageDataUriEncoder.encodeIfLocal(appContext, foodImageUri, 768, 300_000) else foodImageUri
+            val resolvedSelfieUrl =
+                if (isCloudSyncActive) ImageDataUriEncoder.encodeIfLocal(appContext, selfieImageUri, 420, 130_000) else selfieImageUri
             val newPost =
-                FoodPost(
-                    id = postId,
-                    userId = user.uid,
-                    username = user.username,
-                    userDisplayName = user.displayName,
-                    userPhotoUrl = user.photoUrl,
-                    foodImageUrl = resolvedFoodUrl,
-                    selfieImageUrl = resolvedSelfieUrl,
+                ModerationLogic.buildFoodPost(
+                    postId = postId,
+                    user = user,
                     timestamp = nowMillis,
                     dateString = today,
-                    isLate = isLate,
-                    lateMinutes = lateMinutes,
-                    caption = caption.trim().take(500),
-                    foodType = foodType,
-                    restaurantInfo = if (foodType == FoodType.RESTAURANT) restaurantInfo else null,
-                    recipeInfo = if (foodType == FoodType.HOMEMADE) recipeInfo else null,
-                    locationTag = locationTag.trim().take(120),
+                    timeliness = isLate to lateMinutes,
+                    details =
+                        NewPostDetails(
+                            foodImageUrl = resolvedFoodUrl,
+                            selfieImageUrl = resolvedSelfieUrl,
+                            caption = caption,
+                            foodType = foodType,
+                            restaurantInfo = restaurantInfo,
+                            recipeInfo = recipeInfo,
+                            locationTag = locationTag,
+                        ),
                 )
             val updatedUser = user.copy(streakCount = nextStreak, lastPostDate = today)
 
@@ -454,6 +446,7 @@ class FirebaseFoodRepository private constructor(
                 FirestoreOperations.savePostAndUserStreak(db, newPost, updatedUser)
             }
 
+            latestAllPosts = listOf(newPost) + latestAllPosts.filterNot { it.id == postId }
             _feedPosts.value = listOf(newPost) + _feedPosts.value.filterNot { it.id == postId }
             _userPosts.value = listOf(newPost) + _userPosts.value.filterNot { it.id == postId }
             if (isDemoSession) {
@@ -482,19 +475,9 @@ class FirebaseFoodRepository private constructor(
         val previousDiscovery = _discoveryPosts.value
         val previousUserPosts = _userPosts.value
 
-        fun applyReactionUpdate(posts: List<FoodPost>): List<FoodPost> =
-            posts.map { post ->
-                if (post.id == postId) {
-                    val withoutUser = post.reactions.filterNot { it.userId == user.uid }
-                    post.copy(reactions = if (isRemoving) withoutUser else withoutUser + newReaction)
-                } else {
-                    post
-                }
-            }
-
-        _feedPosts.value = applyReactionUpdate(previousFeed)
-        _discoveryPosts.value = applyReactionUpdate(previousDiscovery)
-        _userPosts.value = applyReactionUpdate(previousUserPosts)
+        _feedPosts.value = ModerationLogic.applyReaction(previousFeed, postId, user.uid, newReaction, isRemoving)
+        _discoveryPosts.value = ModerationLogic.applyReaction(previousDiscovery, postId, user.uid, newReaction, isRemoving)
+        _userPosts.value = ModerationLogic.applyReaction(previousUserPosts, postId, user.uid, newReaction, isRemoving)
 
         return try {
             val db = firestore
@@ -524,20 +507,16 @@ class FirebaseFoodRepository private constructor(
         val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
         val cleanDisplayName = displayName.trim()
         val cleanBio = bio.trim()
-        if (cleanDisplayName.isBlank()) {
-            return Result.failure(IllegalArgumentException("Display name cannot be empty."))
-        }
-        if (cleanDisplayName.length > 80) {
-            return Result.failure(IllegalArgumentException("Display name must be 80 characters or fewer."))
-        }
-        if (cleanBio.length > 240) {
-            return Result.failure(IllegalArgumentException("Bio must be 240 characters or fewer."))
+        ModerationLogic.validateProfileUpdate(cleanDisplayName, cleanBio)?.let {
+            return Result.failure(IllegalArgumentException(it))
         }
 
         return try {
             val resolvedPhotoUrl =
-                if (photoUri.isNotBlank() && photoUri != user.photoUrl) {
-                    uploadImageIfLocal(photoUri, maxDimension = 360, maxBase64Chars = 110_000)
+                if (isCloudSyncActive && photoUri.isNotBlank() && photoUri != user.photoUrl) {
+                    ImageDataUriEncoder.encodeIfLocal(appContext, photoUri, 360, 110_000)
+                } else if (photoUri.isNotBlank() && photoUri != user.photoUrl) {
+                    photoUri
                 } else {
                     user.photoUrl
                 }
@@ -675,12 +654,71 @@ class FirebaseFoodRepository private constructor(
         return Result.success(Unit)
     }
 
+    suspend fun deletePost(postId: String): Result<Unit> {
+        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
+        val target = (_userPosts.value + _feedPosts.value).firstOrNull { it.id == postId }
+        if (target != null && target.userId != user.uid) {
+            return Result.failure(IllegalStateException("You can only delete your own posts."))
+        }
+        return runCatching {
+            val db = firestore
+            if (isCloudSyncActive && db != null) FirestoreModerationOperations.deletePost(db, postId)
+            latestAllPosts = latestAllPosts.filterNot { it.id == postId }
+            _feedPosts.value = _feedPosts.value.filterNot { it.id == postId }
+            _discoveryPosts.value = _discoveryPosts.value.filterNot { it.id == postId }
+            _userPosts.value = _userPosts.value.filterNot { it.id == postId }
+            checkIfUserPostedToday(user.uid)
+        }.onFailure { Log.e(tag, "Failed to delete post $postId", it) }
+    }
+
+    suspend fun reportPost(
+        post: FoodPost,
+        reason: String,
+        details: String = "",
+    ): Result<Unit> {
+        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
+        val report = ModerationLogic.buildPostReport(user.uid, post, reason, details)
+        return runCatching {
+            val db = firestore
+            if (isCloudSyncActive && db != null) FirestoreModerationOperations.submitReport(db, report)
+        }.onFailure { Log.e(tag, "Failed to submit report for post ${post.id}", it) }
+    }
+
+    suspend fun blockUser(
+        targetUserId: String,
+        targetUsername: String,
+    ): Result<Unit> {
+        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
+        if (!ModerationLogic.canBlockUser(user.uid, targetUserId)) {
+            return Result.failure(IllegalArgumentException("You cannot block yourself."))
+        }
+        val blocked = BlockedUser(blockedUserId = targetUserId, username = targetUsername.trim().take(40))
+        return runCatching {
+            val db = firestore
+            if (isCloudSyncActive && db != null) FirestoreModerationOperations.blockUser(db, user.uid, blocked)
+            _blockedUsers.value = listOf(blocked) + _blockedUsers.value.filterNot { it.blockedUserId == targetUserId }
+            partitionPostsForUser(user, latestAllPosts)
+        }.onFailure { Log.e(tag, "Failed to block user $targetUserId", it) }
+    }
+
+    suspend fun unblockUser(targetUserId: String): Result<Unit> {
+        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not logged in"))
+        return runCatching {
+            val db = firestore
+            if (isCloudSyncActive && db != null) FirestoreModerationOperations.unblockUser(db, user.uid, targetUserId)
+            _blockedUsers.value = _blockedUsers.value.filterNot { it.blockedUserId == targetUserId }
+            partitionPostsForUser(user, latestAllPosts)
+        }.onFailure { Log.e(tag, "Failed to unblock user $targetUserId", it) }
+    }
+
     private fun initializeSampleData() {
         val snapshot = DemoSeedData.createDemoSnapshot()
+        latestAllPosts = (snapshot.feed + snapshot.discovery).distinctBy { it.id }
         _feedPosts.value = snapshot.feed
         _discoveryPosts.value = snapshot.discovery
         _userPosts.value = snapshot.memories
         _friends.value = snapshot.friends
         _pendingRequests.value = snapshot.pendingRequests
+        _blockedUsers.value = emptyList()
     }
 }

@@ -3,6 +3,7 @@ package com.example.myapplication.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.myapplication.data.model.BlockedUser
 import com.example.myapplication.data.model.FoodPost
 import com.example.myapplication.data.model.FoodType
 import com.example.myapplication.data.model.FriendRequest
@@ -30,6 +31,7 @@ data class BiteRealUiState(
     val userMemories: List<FoodPost> = emptyList(),
     val friends: List<User> = emptyList(),
     val pendingRequests: List<FriendRequest> = emptyList(),
+    val blockedUsers: List<BlockedUser> = emptyList(),
     val hasPostedToday: Boolean = false,
     val feedTab: FeedTab = FeedTab.FRIENDS,
     val isLoading: Boolean = false,
@@ -107,6 +109,12 @@ class BiteRealViewModel(
         viewModelScope.launch {
             repository.pendingRequests.collect { reqs ->
                 _uiState.update { it.copy(pendingRequests = reqs) }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.blockedUsers.collect { blocked ->
+                _uiState.update { it.copy(blockedUsers = blocked) }
             }
         }
 
@@ -383,6 +391,55 @@ class BiteRealViewModel(
             repository.declineFriendRequest(requestId).onFailure { err ->
                 _uiState.update { it.copy(message = err.message ?: "Failed to decline request") }
             }
+        }
+    }
+
+    fun deletePost(postId: String) {
+        viewModelScope.launch {
+            repository
+                .deletePost(postId)
+                .onSuccess { _uiState.update { it.copy(message = "Post deleted") } }
+                .onFailure { err -> _uiState.update { it.copy(message = err.message ?: "Failed to delete post") } }
+        }
+    }
+
+    fun reportPost(
+        post: FoodPost,
+        reason: String,
+        details: String = "",
+    ) {
+        viewModelScope.launch {
+            repository
+                .reportPost(post, reason, details)
+                .onSuccess {
+                    _uiState.update { it.copy(message = "Report submitted. Thank you for keeping BiteReal safe.") }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(message = err.message ?: "Failed to submit report") }
+                }
+        }
+    }
+
+    fun blockUser(
+        targetUserId: String,
+        targetUsername: String,
+    ) {
+        viewModelScope.launch {
+            repository
+                .blockUser(targetUserId, targetUsername)
+                .onSuccess {
+                    _uiState.update { it.copy(message = "Blocked @$targetUsername. Their posts are now hidden.") }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(message = err.message ?: "Failed to block user") }
+                }
+        }
+    }
+
+    fun unblockUser(targetUserId: String) {
+        viewModelScope.launch {
+            repository
+                .unblockUser(targetUserId)
+                .onSuccess { _uiState.update { it.copy(message = "User unblocked") } }
+                .onFailure { err -> _uiState.update { it.copy(message = err.message ?: "Failed to unblock user") } }
         }
     }
 

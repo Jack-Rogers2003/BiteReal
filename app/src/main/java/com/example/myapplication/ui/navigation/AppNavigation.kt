@@ -175,6 +175,9 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
                     onNavigateToMemories = { navController.navigate(Screen.Memories.route) },
                     onNavigateToFriends = { navController.navigate(Screen.Friends.route) },
                     onReact = { postId, emoji -> viewModel.toggleReaction(postId, emoji) },
+                    onDeletePost = { postId -> viewModel.deletePost(postId) },
+                    onReportPost = { post, reason, details -> viewModel.reportPost(post, reason, details) },
+                    onBlockUser = { userId, username -> viewModel.blockUser(userId, username) },
                 )
             }
 
@@ -213,12 +216,14 @@ fun AppNavigation(viewModel: BiteRealViewModel = viewModel()) {
                     currentUser = uiState.currentUser,
                     friends = uiState.friends,
                     pendingRequests = uiState.pendingRequests,
+                    blockedUsers = uiState.blockedUsers,
                     currentUsername = uiState.currentUser?.username ?: "me",
                     isLoading = uiState.isLoading,
                     onBack = { navController.popBackStack() },
                     onSendFriendRequest = { username -> viewModel.sendFriendRequest(username) },
                     onAcceptRequest = { reqId -> viewModel.acceptFriendRequest(reqId) },
                     onDeclineRequest = { reqId -> viewModel.declineFriendRequest(reqId) },
+                    onUnblockUser = { userId -> viewModel.unblockUser(userId) },
                     onUpdateProfile = { displayName, bio, photoUri ->
                         viewModel.updateProfile(displayName, bio, photoUri)
                     },

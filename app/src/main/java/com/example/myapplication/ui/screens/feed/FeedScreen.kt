@@ -24,16 +24,23 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,9 +54,12 @@ import com.example.myapplication.data.model.FoodType
 import com.example.myapplication.data.repository.FirebaseFoodRepository
 import com.example.myapplication.ui.BiteRealUiState
 import com.example.myapplication.ui.FeedTab
+import com.example.myapplication.ui.components.BlockUserDialog
+import com.example.myapplication.ui.components.DeletePostDialog
 import com.example.myapplication.ui.components.DualPhotoCard
 import com.example.myapplication.ui.components.FoodAttachmentDetails
 import com.example.myapplication.ui.components.ReactionBar
+import com.example.myapplication.ui.components.ReportPostDialog
 import com.example.myapplication.ui.components.UserAvatar
 import com.example.myapplication.ui.theme.DarkBackground
 import com.example.myapplication.ui.theme.DarkBorder
@@ -72,7 +82,14 @@ fun FeedScreen(
     onNavigateToMemories: () -> Unit,
     onNavigateToFriends: () -> Unit,
     onReact: (String, String) -> Unit,
+    onDeletePost: (String) -> Unit,
+    onReportPost: (FoodPost, String, String) -> Unit,
+    onBlockUser: (String, String) -> Unit,
 ) {
+    var postToDelete by remember { mutableStateOf<FoodPost?>(null) }
+    var postToReport by remember { mutableStateOf<FoodPost?>(null) }
+    var userToBlock by remember { mutableStateOf<FoodPost?>(null) }
+
     Scaffold(
         containerColor = DarkBackground,
         topBar = {
@@ -153,13 +170,49 @@ fun FeedScreen(
                     FoodPostItem(
                         post = post,
                         isLocked = shouldLock,
+                        isOwnPost = isMyPost,
                         currentUserId = state.currentUser?.uid,
                         onUnlockClick = onNavigateToCreate,
                         onReact = { emoji -> onReact(post.id, emoji) },
+                        onDeleteClick = { postToDelete = post },
+                        onReportClick = { postToReport = post },
+                        onBlockClick = { userToBlock = post },
                     )
                 }
             }
         }
+    }
+
+    postToDelete?.let { post ->
+        DeletePostDialog(
+            onDismiss = { postToDelete = null },
+            onConfirm = {
+                onDeletePost(post.id)
+                postToDelete = null
+            },
+        )
+    }
+
+    postToReport?.let { post ->
+        ReportPostDialog(
+            username = post.username,
+            onDismiss = { postToReport = null },
+            onSubmit = { reason, details ->
+                onReportPost(post, reason, details)
+                postToReport = null
+            },
+        )
+    }
+
+    userToBlock?.let { post ->
+        BlockUserDialog(
+            username = post.username,
+            onDismiss = { userToBlock = null },
+            onConfirm = {
+                onBlockUser(post.userId, post.username)
+                userToBlock = null
+            },
+        )
     }
 }
 
@@ -373,10 +426,16 @@ fun FeedTabsRow(
 fun FoodPostItem(
     post: FoodPost,
     isLocked: Boolean,
+    isOwnPost: Boolean,
     currentUserId: String?,
     onUnlockClick: () -> Unit,
     onReact: (String) -> Unit,
+    onDeleteClick: () -> Unit,
+    onReportClick: () -> Unit,
+    onBlockClick: () -> Unit,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Column(
         modifier =
             Modifier
@@ -453,6 +512,50 @@ fun FoodPostItem(
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                 )
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Post options",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = DarkSurfaceElevated,
+                ) {
+                    if (isOwnPost) {
+                        DropdownMenuItem(
+                            text = { Text("Delete post", color = Color.Red) },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteClick()
+                            },
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("Report post", color = TextPrimary) },
+                            onClick = {
+                                menuExpanded = false
+                                onReportClick()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Block @${post.username}", color = LateWarningRed) },
+                            onClick = {
+                                menuExpanded = false
+                                onBlockClick()
+                            },
+                        )
+                    }
+                }
             }
         }
 

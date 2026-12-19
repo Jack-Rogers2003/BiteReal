@@ -24,7 +24,7 @@ private val BiteRealColorScheme =
     )
 
 @Composable
-fun MyApplicationTheme(content: @Composable () -> Unit) {
+fun BiteRealTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = BiteRealColorScheme,
         typography = Typography,

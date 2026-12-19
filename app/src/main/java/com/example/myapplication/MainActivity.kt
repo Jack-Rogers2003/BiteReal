@@ -11,8 +11,8 @@ import coil.Coil
 import coil.ImageLoader
 import com.example.myapplication.ui.components.DataUriFetcher
 import com.example.myapplication.ui.navigation.AppNavigation
+import com.example.myapplication.ui.theme.BiteRealTheme
 import com.example.myapplication.ui.theme.DarkBackground
-import com.example.myapplication.ui.theme.MyApplicationTheme
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme {
+            BiteRealTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = DarkBackground,

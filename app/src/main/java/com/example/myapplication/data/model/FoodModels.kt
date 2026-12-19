@@ -80,3 +80,36 @@ enum class FriendRequestStatus {
     ACCEPTED,
     DECLINED,
 }
+
+data class BlockedUser(
+    val blockedUserId: String = "",
+    val username: String = "",
+    val timestamp: Long = System.currentTimeMillis(),
+)
+
+enum class ContentReportTargetType {
+    POST,
+    USER,
+}
+
+data class ContentReport(
+    val id: String = "",
+    val reporterId: String = "",
+    val targetType: String = ContentReportTargetType.POST.name,
+    val targetId: String = "",
+    val targetUserId: String = "",
+    val reason: String = "",
+    val details: String = "",
+    val status: String = "OPEN",
+    val timestamp: Long = System.currentTimeMillis(),
+)
+
+val REPORT_REASONS: List<String> =
+    listOf(
+        "Spam or scam",
+        "Harassment or bullying",
+        "Inappropriate or graphic content",
+        "Hate speech",
+        "Impersonation",
+        "Other",
+    )

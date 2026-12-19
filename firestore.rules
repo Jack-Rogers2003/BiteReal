@@ -17,6 +17,13 @@ rules_version = '2';
 //   - lastPostDate: string (optional, YYYY-MM-DD or empty)
 //   Note: email (PII) must NOT be stored in readable /users/{userId} docs.
 //
+// Subcollection: users/{userId}/blockedUsers
+// Document ID: {blockedUserId}
+// Fields:
+//   - blockedUserId: string (required, matches doc ID)
+//   - username: string (optional, <= 40 chars)
+//   - timestamp: int (required, > 0)
+//
 // Collection: posts
 // Document ID: {postId}
 // Fields:
@@ -58,6 +65,19 @@ rules_version = '2';
 //   - status: string (required, 'PENDING' | 'ACCEPTED' | 'DECLINED')
 //   - timestamp: int (required, > 0)
 //
+// Collection: reports
+// Document ID: {reportId}
+// Fields:
+//   - id: string (required)
+//   - reporterId: string (required, matches auth.uid on create)
+//   - targetType: string (required, 'POST' | 'USER')
+//   - targetId: string (required)
+//   - targetUserId: string (required)
+//   - reason: string (required, 1..100 chars)
+//   - details: string (optional, <= 500 chars)
+//   - status: string (required, 'OPEN')
+//   - timestamp: int (required, > 0)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -87,6 +107,14 @@ service cloud.firestore {
              data.streakCount is int && data.streakCount >= 0 &&
              data.friendIds is list && data.friendIds.size() <= 500 &&
              (!('lastPostDate' in data) || isValidDateKey(data.lastPostDate));
+    }
+
+    function isValidBlockedUser(data, blockedUserId) {
+      return data.keys().hasOnly(['blockedUserId', 'username', 'timestamp']) &&
+             data.blockedUserId == blockedUserId &&
+             data.blockedUserId is string && data.blockedUserId.size() > 0 && data.blockedUserId.size() <= 128 &&
+             (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
+             data.timestamp is int && data.timestamp > 0;
     }
 
     function isValidPost(data) {
@@ -125,12 +153,30 @@ service cloud.firestore {
                'id', 'fromUserId', 'fromUsername', 'fromDisplayName',
                'fromPhotoUrl', 'toUserId', 'status', 'timestamp'
              ]) &&
-             data.id is string && data.id.size() > 0 &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 100 &&
              data.fromUserId is string && data.fromUserId.size() > 0 &&
              data.toUserId is string && data.toUserId.size() > 0 &&
+             data.fromUserId != data.toUserId &&
              data.fromUsername is string && data.fromUsername.size() >= 1 && data.fromUsername.size() <= 40 &&
              (!('fromPhotoUrl' in data) || (data.fromPhotoUrl is string && data.fromPhotoUrl.size() <= 160000)) &&
              data.status in ['PENDING', 'ACCEPTED', 'DECLINED'] &&
+             data.timestamp is int && data.timestamp > 0;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['id', 'reporterId', 'targetType', 'targetId', 'targetUserId', 'reason', 'status', 'timestamp']) &&
+             data.keys().hasOnly([
+               'id', 'reporterId', 'targetType', 'targetId',
+               'targetUserId', 'reason', 'details', 'status', 'timestamp'
+             ]) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 100 &&
+             data.reporterId == request.auth.uid &&
+             data.targetType in ['POST', 'USER'] &&
+             data.targetId is string && data.targetId.size() > 0 && data.targetId.size() <= 128 &&
+             data.targetUserId is string && data.targetUserId.size() > 0 && data.targetUserId.size() <= 128 &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 100 &&
+             (!('details' in data) || (data.details is string && data.details.size() <= 500)) &&
+             data.status == 'OPEN' &&
              data.timestamp is int && data.timestamp > 0;
     }
 
@@ -141,6 +187,15 @@ service cloud.firestore {
                        isValidUser(request.resource.data, userId) &&
                        request.resource.data.uid == resource.data.uid;
       allow delete: if isOwner(userId);
+
+      // Private block list owned strictly by the user
+      match /blockedUsers/{blockedUserId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+                                 blockedUserId != userId &&
+                                 isValidBlockedUser(request.resource.data, blockedUserId);
+        allow delete: if isOwner(userId);
+      }
     }
 
     match /posts/{postId} {
@@ -167,14 +222,25 @@ service cloud.firestore {
                      (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid);
       allow create: if signedIn() &&
                        request.resource.data.fromUserId == request.auth.uid &&
+                       request.resource.data.status == 'PENDING' &&
                        isValidFriendRequest(request.resource.data);
+      // Only the recipient can transition a PENDING request to ACCEPTED or DECLINED
       allow update: if signedIn() &&
-                       (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid) &&
+                       resource.data.toUserId == request.auth.uid &&
+                       resource.data.status == 'PENDING' &&
+                       request.resource.data.status in ['ACCEPTED', 'DECLINED'] &&
                        request.resource.data.fromUserId == resource.data.fromUserId &&
                        request.resource.data.toUserId == resource.data.toUserId &&
+                       request.resource.data.id == resource.data.id &&
                        isValidFriendRequest(request.resource.data);
       allow delete: if signedIn() &&
                        (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid);
+    }
+
+    // Write-only UGC moderation reports; readable only via Firebase Console / Admin SDK
+    match /reports/{reportId} {
+      allow create: if signedIn() && isValidReport(request.resource.data);
+      allow read, update, delete: if false;
     }
   }
 }

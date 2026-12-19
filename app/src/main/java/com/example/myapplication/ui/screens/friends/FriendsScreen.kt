@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.myapplication.data.model.BlockedUser
 import com.example.myapplication.data.model.FriendRequest
 import com.example.myapplication.data.model.User
 import com.example.myapplication.ui.components.UserAvatar
@@ -77,12 +78,14 @@ fun FriendsScreen(
     currentUser: User?,
     friends: List<User>,
     pendingRequests: List<FriendRequest>,
+    blockedUsers: List<BlockedUser>,
     currentUsername: String,
     isLoading: Boolean = false,
     onBack: () -> Unit,
     onSendFriendRequest: (String) -> Unit,
     onAcceptRequest: (String) -> Unit,
     onDeclineRequest: (String) -> Unit,
+    onUnblockUser: (String) -> Unit,
     onUpdateProfile: (displayName: String, bio: String, photoUri: String) -> Unit,
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit,
@@ -319,6 +322,44 @@ fun FriendsScreen(
             } else {
                 items(friends, key = { it.uid }) { friend ->
                     FriendItemCard(friend = friend)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+
+            if (blockedUsers.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = "Blocked Users (${blockedUsers.size})",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                items(blockedUsers, key = { it.blockedUserId }) { blocked ->
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(DarkSurface)
+                                .border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "@${blocked.username.ifBlank { blocked.blockedUserId }}",
+                            color = TextSecondary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        TextButton(onClick = { onUnblockUser(blocked.blockedUserId) }) {
+                            Text("Unblock", color = FoodieOrange, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                 }
             }
