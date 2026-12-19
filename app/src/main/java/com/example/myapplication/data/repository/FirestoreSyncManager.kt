@@ -1,6 +1,7 @@
 package com.example.myapplication.data.repository
 
 import android.util.Log
+import com.example.myapplication.data.model.BlockedUser
 import com.example.myapplication.data.model.FoodPost
 import com.example.myapplication.data.model.FriendRequest
 import com.example.myapplication.data.model.FriendRequestStatus
@@ -17,6 +18,7 @@ internal class FirestoreSyncManager(
     private val tag = "FirestoreSync"
 
     private var userListener: ListenerRegistration? = null
+    private var blockedUsersListener: ListenerRegistration? = null
     private var postsListener: ListenerRegistration? = null
     private var userPostsListener: ListenerRegistration? = null
     private var pendingRequestsListener: ListenerRegistration? = null
@@ -26,6 +28,7 @@ internal class FirestoreSyncManager(
         db: FirebaseFirestore,
         uid: String,
         onRemoteUser: (User) -> Unit,
+        onBlockedUsersUpdated: (List<BlockedUser>) -> Unit,
         onAllPostsUpdated: (List<FoodPost>) -> Unit,
         onUserPostsUpdated: (List<FoodPost>) -> Unit,
         onPendingRequestsUpdated: (List<FriendRequest>) -> Unit,
@@ -43,6 +46,25 @@ internal class FirestoreSyncManager(
                         return@addSnapshotListener
                     }
                     snapshot?.toObject(User::class.java)?.let(onRemoteUser)
+                }
+
+        blockedUsersListener =
+            db
+                .collection("users")
+                .document(uid)
+                .collection("blockedUsers")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w(tag, "Blocked users listener error: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    val blocked =
+                        snapshot
+                            ?.documents
+                            ?.mapNotNull { it.toObject(BlockedUser::class.java) }
+                            ?.sortedByDescending { it.timestamp }
+                            .orEmpty()
+                    onBlockedUsersUpdated(blocked)
                 }
 
         postsListener =
@@ -124,6 +146,8 @@ internal class FirestoreSyncManager(
     fun stop() {
         userListener?.remove()
         userListener = null
+        blockedUsersListener?.remove()
+        blockedUsersListener = null
         postsListener?.remove()
         postsListener = null
         userPostsListener?.remove()

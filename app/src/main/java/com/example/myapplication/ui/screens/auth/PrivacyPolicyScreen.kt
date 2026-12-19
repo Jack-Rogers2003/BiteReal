@@ -55,16 +55,19 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                     """
                     BiteReal Privacy Policy
 
-                    BiteReal uses Firebase Authentication and Cloud Firestore to provide account sign-in, profiles, food posts, reactions, and friend relationships.
+                    BiteReal uses Firebase Authentication, Cloud Firestore, Firebase Crashlytics, and Firebase App Check (Play Integrity) to provide account sign-in, profiles, food posts, reactions, friend relationships, crash diagnostics, and abuse protection.
 
                     Information we process
-                    We process your email address, display name, username, profile photo, food photos, captions, reactions, friend relationships, and optional restaurant or location details that you choose to submit. Google sign-in may provide your name, email address, and profile photo.
+                    We process your email address, display name, username, profile photo, food photos, captions, reactions, friend relationships, blocked-user list, moderation reports, and optional restaurant or location details that you choose to submit. Google sign-in may provide your name, email address, and profile photo.
 
                     How we use information
-                    We use this information to authenticate you, display your profile and posts, provide social features, protect the service, and respond to support requests. We do not sell your personal information.
+                    We use this information to authenticate you, display your profile and posts, provide social features, enforce community safety, diagnose crashes, protect the service, and respond to support requests. We do not sell your personal information.
+
+                    Moderation and safety
+                    You can delete your own posts, report objectionable posts, and block users directly from the post menu. You can manage blocked users from the Foodie Friends screen.
 
                     Retention and deletion
-                    You can request account deletion from the Foodie Friends screen. Account deletion removes your Firebase Authentication account, profile, and posts. Some records may be retained only where required by law or to prevent fraud, as described in the final hosted policy.
+                    You can request account deletion from the Foodie Friends screen. Account deletion removes your Firebase Authentication account, profile, blocked-user list, friend requests, and posts. Some records may be retained only where required by law or to prevent fraud, as described in the final hosted policy.
 
                     Contact
                     Replace this section with your legal developer name, privacy contact email, data retention details, and the public web URL for account deletion before publishing.

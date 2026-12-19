@@ -417,6 +417,15 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
+                text = "By continuing, you agree to keep BiteReal safe and respectful. Zero tolerance for abusive or objectionable content.",
+                color = TextSecondary,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
                 text = "Privacy Policy",
                 color = FoodieOrange,
                 fontSize = 13.sp,

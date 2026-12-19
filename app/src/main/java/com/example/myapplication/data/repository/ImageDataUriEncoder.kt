@@ -8,7 +8,10 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 /**
@@ -38,6 +41,26 @@ internal object ImageDataUriEncoder {
             sampleSize *= 2
         }
         return sampleSize
+    }
+
+    suspend fun encodeIfLocal(
+        context: Context,
+        uriString: String,
+        maxDimension: Int,
+        maxBase64Chars: Int,
+    ): String {
+        if (uriString.isBlank() || isRemoteOrDataUri(uriString)) {
+            return uriString
+        }
+        val parsedUri = uriString.toUri()
+        return withContext(Dispatchers.IO) {
+            encode(
+                context = context,
+                uri = parsedUri,
+                maxDimension = maxDimension,
+                maxBase64Chars = maxBase64Chars,
+            ) ?: error("Unable to read or compress image.")
+        }
     }
 
     fun encode(

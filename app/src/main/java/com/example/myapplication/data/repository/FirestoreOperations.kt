@@ -1,12 +1,12 @@
 package com.example.myapplication.data.repository
 
 import android.util.Log
+import com.example.myapplication.data.model.BlockedUser
 import com.example.myapplication.data.model.FoodPost
 import com.example.myapplication.data.model.FoodReaction
 import com.example.myapplication.data.model.FriendRequest
 import com.example.myapplication.data.model.FriendRequestStatus
 import com.example.myapplication.data.model.User
-import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -21,6 +21,7 @@ import java.util.UUID
 internal data class FirestoreRefreshResult(
     val user: User,
     val friends: List<User>,
+    val blockedUsers: List<BlockedUser>,
     val allPosts: List<FoodPost>,
     val ownPosts: List<FoodPost>,
 )
@@ -117,6 +118,7 @@ internal object FirestoreOperations {
             }
 
         val friends = fetchUsersByIds(db, effectiveUser.friendIds)
+        val blockedUsers = FirestoreModerationOperations.fetchBlockedUsers(db, currentUser.uid)
         val postsSnap =
             db
                 .collection("posts")
@@ -143,6 +145,7 @@ internal object FirestoreOperations {
         return FirestoreRefreshResult(
             user = effectiveUser,
             friends = friends,
+            blockedUsers = blockedUsers,
             allPosts = allPosts,
             ownPosts = ownPosts,
         )
@@ -240,7 +243,7 @@ internal object FirestoreOperations {
                 .get()
                 .await()
         posts.documents.forEach { postDoc ->
-            deleteReactionsForPost(db, postDoc.reference)
+            FirestoreModerationOperations.deleteReactionsForPost(db, postDoc.reference)
         }
 
         val outgoingReqs =
@@ -255,12 +258,20 @@ internal object FirestoreOperations {
                 .whereEqualTo("toUserId", uid)
                 .get()
                 .await()
+        val blockedDocs =
+            db
+                .collection("users")
+                .document(uid)
+                .collection("blockedUsers")
+                .get()
+                .await()
 
         val allRefsToDelete =
             (
                 posts.documents.map { it.reference } +
                     outgoingReqs.documents.map { it.reference } +
                     incomingReqs.documents.map { it.reference } +
+                    blockedDocs.documents.map { it.reference } +
                     db.collection("users").document(uid)
             ).distinctBy { it.path }
 
@@ -269,17 +280,6 @@ internal object FirestoreOperations {
             chunk.forEach { batch.delete(it) }
             batch.commit().await()
         }
-    }
-
-    private suspend fun deleteReactionsForPost(
-        db: FirebaseFirestore,
-        postRef: DocumentReference,
-    ) {
-        val reactionDocs = postRef.collection("reactions").get().await()
-        if (reactionDocs.isEmpty) return
-        val batch = db.batch()
-        reactionDocs.documents.forEach { batch.delete(it.reference) }
-        batch.commit().await()
     }
 
     suspend fun sendFriendRequest(
