@@ -11,6 +11,12 @@
 > **BiteReal** brings the spontaneity and authenticity of BeReal to the culinary world. Share your daily meals in real time, snap the dish + your foodie reaction, unlock friends' bites by posting your own, view past food memories on a visual calendar, and attach rich recipes or restaurant recommendations.
 
 ---
+<div align="center">
+  <img src="https://github.com/user-attachments/assets/41161a36-73b7-4027-8732-f820b94685ad" width="30%" />
+  <img src="https://github.com/user-attachments/assets/f82907cb-f15c-44a6-9e17-193583b134d6" width="30%" />
+  <img src="https://github.com/user-attachments/assets/952bc569-a5d5-49d9-9c6a-f5e5e11bad58" width="30%" />
+</div>
+
 
 ## 📸 Key Features
 
