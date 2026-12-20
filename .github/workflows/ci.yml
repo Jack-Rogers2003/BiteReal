@@ -5,6 +5,8 @@ on:
     branches: [ "main", "master", "develop" ]
   pull_request:
     branches: [ "main", "master", "develop" ]
+  release:
+    types: [ published ]
 
 permissions:
   contents: read
@@ -142,3 +144,68 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/bundle/release/app-release.aab
           retention-days: 14
+
+  publish-release:
+    name: Build and Publish Release APK
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Ensure google-services.json exists for CI
+        run: |
+          if [ ! -f "app/google-services.json" ]; then
+            echo '{"project_info":{"project_number":"123","project_id":"ci-test","storage_bucket":"ci.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:123:android:ci","android_client_info":{"package_name":"com.example.myapplication"}},"oauth_client":[],"api_key":[{"current_key":"dummy"}],"services":{}}],"configuration_version":"1"}' > app/google-services.json
+          fi
+
+      - name: Prepare release signing
+        id: release-signing
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BITEREAL_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Missing BITEREAL_RELEASE_KEYSTORE_BASE64 secret."
+            exit 1
+          fi
+
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bitereal-upload.jks"
+          echo "store_file=$RUNNER_TEMP/bitereal-upload.jks" >> "$GITHUB_OUTPUT"
+
+      - name: Build Signed Release APK
+        run: ./gradlew assembleRelease --stacktrace
+        env:
+          BITEREAL_RELEASE_STORE_FILE: ${{ steps.release-signing.outputs.store_file }}
+          BITEREAL_RELEASE_STORE_PASSWORD: ${{ secrets.BITEREAL_RELEASE_STORE_PASSWORD }}
+          BITEREAL_RELEASE_KEY_ALIAS: ${{ secrets.BITEREAL_RELEASE_KEY_ALIAS }}
+          BITEREAL_RELEASE_KEY_PASSWORD: ${{ secrets.BITEREAL_RELEASE_KEY_PASSWORD }}
+
+      - name: Upload APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Release APK not found at $APK_PATH"
+            exit 1
+          fi
+
+          gh release upload "$TAG" "$APK_PATH" --clobber
