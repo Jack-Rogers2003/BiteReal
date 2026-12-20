@@ -10,6 +10,8 @@
 
 > **BiteReal** brings the spontaneity and authenticity of BeReal to the culinary world. Share your daily meals in real time, snap the dish + your foodie reaction, unlock friends' bites by posting your own, view past food memories on a visual calendar, and attach rich recipes or restaurant recommendations.
 
+[Download the latest APK](https://github.com/Jack-Rogers2003/BiteReal/releases/latest/download/app-release.apk)
+
 ---
 <div align="center">
   <img src="https://github.com/user-attachments/assets/41161a36-73b7-4027-8732-f820b94685ad" width="30%" />
