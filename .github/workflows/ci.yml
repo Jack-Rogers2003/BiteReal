@@ -5,29 +5,16 @@ on:
     branches: [main, master, develop]
   pull_request:
     branches: [main, master, develop]
-  release:
-    types: [published]
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  JAVA_VERSION: '17'
-  GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8'
-
 jobs:
-
-  # --------------------------------------------------
-  # CODE QUALITY
-  # --------------------------------------------------
   code-quality:
     name: Code Quality (Spotless + Detekt)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -37,7 +24,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+          java-version: '17'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -57,11 +44,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # --------------------------------------------------
-  # TESTS AND ANDROID LINT
-  # --------------------------------------------------
   verification:
-    name: Tests, Compilation & Android Lint
+    name: Unit Tests, Instrumented Compilation & Lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -73,33 +57,27 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+          java-version: '17'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
       - name: Validate Firebase configuration
-        shell: bash
         run: |
           set -euo pipefail
 
           FILE="app/google-services.json"
 
           if [ ! -s "$FILE" ]; then
-            echo "::error::Missing app/google-services.json. CI requires the real Firebase configuration."
+            echo "::error::Missing app/google-services.json"
             exit 1
           fi
 
-          if ! jq -e '
+          jq -e '
             .project_info.project_id
             and (.client | length > 0)
             and .client[0].client_info.android_client_info.package_name
-          ' "$FILE" > /dev/null; then
-            echo "::error::Firebase configuration is invalid or incomplete."
-            exit 1
-          fi
-
-          echo "Firebase configuration validated."
+          ' "$FILE" > /dev/null
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -122,11 +100,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # --------------------------------------------------
-  # DEBUG APK AND RELEASE BUNDLE
-  # --------------------------------------------------
   build:
-    name: Build Android Artifacts
+    name: Build Debug APK & Release Bundle
     runs-on: ubuntu-latest
     needs: [code-quality, verification]
     timeout-minutes: 30
@@ -139,19 +114,15 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+          java-version: '17'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
       - name: Validate Firebase configuration
-        shell: bash
         run: |
           set -euo pipefail
-          test -s app/google-services.json || {
-            echo "::error::Missing real Firebase configuration."
-            exit 1
-          }
+          test -s app/google-services.json
           jq -e '.project_info.project_id and (.client | length > 0)' \
             app/google-services.json > /dev/null
 
@@ -162,12 +133,10 @@ jobs:
             --stacktrace
 
       - name: Verify build outputs
-        shell: bash
         run: |
           set -euo pipefail
           test -s app/build/outputs/apk/debug/app-debug.apk
           test -s app/build/outputs/bundle/release/app-release.aab
-          echo "APK and AAB successfully generated."
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
@@ -178,128 +147,3 @@ jobs:
             app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
-
-  # --------------------------------------------------
-  # SIGNED RELEASE AND PUBLISHING
-  # --------------------------------------------------
-  publish-release:
-    name: Sign and Publish Release
-    if: github.event_name == 'release' && github.event.action == 'published'
-    runs-on: ubuntu-latest
-    needs: [code-quality, verification]
-    timeout-minutes: 30
-
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up JDK
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Validate Firebase configuration
-        run: |
-          test -s app/google-services.json
-          jq -e '.project_info.project_id and (.client | length > 0)' \
-            app/google-services.json > /dev/null
-
-      - name: Validate release signing secrets
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.BITEREAL_RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.BITEREAL_RELEASE_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.BITEREAL_RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.BITEREAL_RELEASE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-
-          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Missing release signing secret: $name"
-              exit 1
-            fi
-          done
-
-          echo "$KEYSTORE_BASE64" | base64 --decode \
-            > "$RUNNER_TEMP/bitereal-upload.jks"
-
-          chmod 600 "$RUNNER_TEMP/bitereal-upload.jks"
-
-          keytool -list \
-            -keystore "$RUNNER_TEMP/bitereal-upload.jks" \
-            -storepass "$STORE_PASSWORD" \
-            -alias "$KEY_ALIAS" > /dev/null
-
-          echo "Release signing configuration validated."
-
-      - name: Build signed release APK
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
-        env:
-          BITEREAL_RELEASE_STORE_FILE: ${{ runner.temp }}/bitereal-upload.jks
-          BITEREAL_RELEASE_STORE_PASSWORD: ${{ secrets.BITEREAL_RELEASE_STORE_PASSWORD }}
-          BITEREAL_RELEASE_KEY_ALIAS: ${{ secrets.BITEREAL_RELEASE_KEY_ALIAS }}
-          BITEREAL_RELEASE_KEY_PASSWORD: ${{ secrets.BITEREAL_RELEASE_KEY_PASSWORD }}
-
-      - name: Verify signed APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          APK="app/build/outputs/apk/release/app-release.apk"
-
-          if [ ! -s "$APK" ]; then
-            echo "::error::Release APK was not generated."
-            exit 1
-          fi
-
-          unzip -t "$APK" > /dev/null
-
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
-            -name apksigner -type f | sort -V | tail -n 1)
-
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner was not found."
-            exit 1
-          fi
-
-          "$APKSIGNER" verify --verbose "$APK"
-
-          echo "Signed APK verified successfully."
-
-      - name: Upload APK to GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          gh release upload "$TAG" \
-            app/build/outputs/apk/release/app-release.apk \
-            --clobber
-
-      - name: Upload Release APK to Appetize
-        uses: appetizeio/github-action-appetize@v1.1.0
-        with:
-          apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
-          publicKey: ${{ secrets.APPETIZE_PUBLIC_KEY }}
-          appFile: app/build/outputs/apk/release/app-release.apk
-          platform: android
-          note: "BiteReal ${{ github.event.release.tag_name }}"
-
-      - name: Upload signed APK artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: bitereal-release-${{ github.event.release.tag_name }}
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Clean up signing material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/bitereal-upload.jks"

@@ -1,0 +1,131 @@
+name: BiteReal Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bitereal-release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Run CI Quality Gates
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Sign and Publish Release
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 30
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Validate Firebase configuration
+        run: |
+          set -euo pipefail
+          test -s app/google-services.json
+          jq -e '.project_info.project_id and (.client | length > 0)' \
+            app/google-services.json > /dev/null
+
+      - name: Validate release signing credentials
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BITEREAL_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.BITEREAL_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.BITEREAL_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.BITEREAL_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing signing secret: $name"
+              exit 1
+            fi
+          done
+
+          echo "$KEYSTORE_BASE64" | base64 --decode \
+            > "$RUNNER_TEMP/bitereal-upload.jks"
+
+          chmod 600 "$RUNNER_TEMP/bitereal-upload.jks"
+
+          keytool -list \
+            -keystore "$RUNNER_TEMP/bitereal-upload.jks" \
+            -storepass "$STORE_PASSWORD" \
+            -alias "$KEY_ALIAS" > /dev/null
+
+      - name: Build signed release APK
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        env:
+          BITEREAL_RELEASE_STORE_FILE: ${{ runner.temp }}/bitereal-upload.jks
+          BITEREAL_RELEASE_STORE_PASSWORD: ${{ secrets.BITEREAL_RELEASE_STORE_PASSWORD }}
+          BITEREAL_RELEASE_KEY_ALIAS: ${{ secrets.BITEREAL_RELEASE_KEY_ALIAS }}
+          BITEREAL_RELEASE_KEY_PASSWORD: ${{ secrets.BITEREAL_RELEASE_KEY_PASSWORD }}
+
+      - name: Verify release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK="app/build/outputs/apk/release/app-release.apk"
+
+          test -s "$APK"
+          unzip -t "$APK" > /dev/null
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
+            -name apksigner -type f | sort -V | tail -n 1)
+
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found"
+            exit 1
+          fi
+
+          "$APKSIGNER" verify --verbose "$APK"
+
+      - name: Upload APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$TAG" \
+            app/build/outputs/apk/release/app-release.apk \
+            --clobber
+
+      - name: Upload APK to Appetize
+        uses: appetizeio/github-action-appetize@v1.1.0
+        with:
+          apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
+          publicKey: ${{ secrets.APPETIZE_PUBLIC_KEY }}
+          appFile: app/build/outputs/apk/release/app-release.apk
+          platform: android
+          note: "BiteReal ${{ github.event.release.tag_name }}"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bitereal-release-${{ github.event.release.tag_name }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Clean up signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/bitereal-upload.jks"
