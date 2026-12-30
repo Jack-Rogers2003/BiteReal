@@ -2,219 +2,148 @@ name: BiteReal Android CI
 
 on:
   push:
-    branches: [ "main", "master", "develop" ]
+    branches: [main, master, develop]
   pull_request:
-    branches: [ "main", "master", "develop" ]
-  release:
-    types: [ published ]
+    branches: [main, master, develop]
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   code-quality:
-    name: Code Quality & Static Analysis (Spotless + Detekt)
+    name: Code Quality (Spotless + Detekt)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     steps:
-      - name: Checkout Code
+      - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
-      - name: Set up JDK 17
+      - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Verify Code Style & Static Analysis
-        run: ./gradlew spotlessCheck detekt --stacktrace
+      - name: Verify formatting
+        run: ./gradlew spotlessCheck --no-daemon --stacktrace
 
-      - name: Upload Detekt Reports
+      - name: Run Detekt
+        run: ./gradlew detekt --no-daemon --stacktrace
+
+      - name: Upload Detekt reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: detekt-reports
           path: app/build/reports/detekt/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
 
-  unit-tests:
-    name: Unit Tests, Smoke Compile & Android Lint
+  verification:
+    name: Unit Tests, Instrumented Compilation & Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
-      - name: Checkout Code
+      - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
-      - name: Set up JDK 17
+      - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Ensure google-services.json exists for CI
+      - name: Validate Firebase configuration
         run: |
-          if [ ! -f "app/google-services.json" ]; then
-            echo '{"project_info":{"project_number":"123","project_id":"ci-test","storage_bucket":"ci.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:123:android:ci","android_client_info":{"package_name":"com.example.myapplication"}},"oauth_client":[],"api_key":[{"current_key":"dummy"}],"services":{}}],"configuration_version":"1"}' > app/google-services.json
+          set -euo pipefail
+
+          FILE="app/google-services.json"
+
+          if [ ! -s "$FILE" ]; then
+            echo "::error::Missing app/google-services.json"
+            exit 1
           fi
 
-      - name: Run Unit Tests & Compile Instrumented Tests
-        run: ./gradlew testDebugUnitTest compileDebugAndroidTestKotlin --stacktrace
+          jq -e '
+            .project_info.project_id
+            and (.client | length > 0)
+            and .client[0].client_info.android_client_info.package_name
+          ' "$FILE" > /dev/null
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Compile instrumented tests
+        run: ./gradlew compileDebugAndroidTestKotlin --no-daemon --stacktrace
 
       - name: Run Android Lint
-        run: ./gradlew lintDebug --stacktrace
+        run: ./gradlew lintDebug --no-daemon --stacktrace
 
-      - name: Upload Test & Lint Reports
+      - name: Upload test and lint reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-and-lint-reports
+          name: verification-reports
           path: |
-            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/tests/
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.sarif
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
 
-  build-apk:
-    name: Build Debug APK and Release Bundle
+  build:
+    name: Build Debug APK & Release Bundle
     runs-on: ubuntu-latest
+    needs: [code-quality, verification]
+    timeout-minutes: 30
+
     steps:
-      - name: Checkout Code
+      - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
-      - name: Set up JDK 17
+      - name: Set up JDK
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Ensure google-services.json exists for CI
+      - name: Validate Firebase configuration
         run: |
-          if [ ! -f "app/google-services.json" ]; then
-            echo '{"project_info":{"project_number":"123","project_id":"ci-test","storage_bucket":"ci.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:123:android:ci","android_client_info":{"package_name":"com.example.myapplication"}},"oauth_client":[],"api_key":[{"current_key":"dummy"}],"services":{}}],"configuration_version":"1"}' > app/google-services.json
-          fi
+          set -euo pipefail
+          test -s app/google-services.json
+          jq -e '.project_info.project_id and (.client | length > 0)' \
+            app/google-services.json > /dev/null
 
-      - name: Prepare optional release signing
-        id: release-signing
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.BITEREAL_RELEASE_KEYSTORE_BASE64 }}
+      - name: Build Debug APK and Release Bundle
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bitereal-upload.jks"
-            echo "store_file=$RUNNER_TEMP/bitereal-upload.jks" >> "$GITHUB_OUTPUT"
-          else
-            echo "store_file=" >> "$GITHUB_OUTPUT"
-          fi
+          ./gradlew assembleDebug bundleRelease \
+            --no-daemon \
+            --stacktrace
 
-      - name: Assemble Debug APK and Release Bundle
-        run: ./gradlew assembleDebug bundleRelease --stacktrace
-        env:
-          BITEREAL_RELEASE_STORE_FILE: ${{ steps.release-signing.outputs.store_file }}
-          BITEREAL_RELEASE_STORE_PASSWORD: ${{ secrets.BITEREAL_RELEASE_STORE_PASSWORD }}
-          BITEREAL_RELEASE_KEY_ALIAS: ${{ secrets.BITEREAL_RELEASE_KEY_ALIAS }}
-          BITEREAL_RELEASE_KEY_PASSWORD: ${{ secrets.BITEREAL_RELEASE_KEY_PASSWORD }}
+      - name: Verify build outputs
+        run: |
+          set -euo pipefail
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/bundle/release/app-release.aab
 
-      - name: Upload Debug APK and Release Bundle
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: app-release-artifacts
+          name: bitereal-build-${{ github.sha }}
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
           retention-days: 14
-
-  publish-release:
-    name: Build and Publish Release APK
-    if: github.event_name == 'release' && github.event.action == 'published'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v6
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Ensure google-services.json exists for CI
-        run: |
-          if [ ! -f "app/google-services.json" ]; then
-            echo '{"project_info":{"project_number":"123","project_id":"ci-test","storage_bucket":"ci.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:123:android:ci","android_client_info":{"package_name":"com.example.myapplication"}},"oauth_client":[],"api_key":[{"current_key":"dummy"}],"services":{}}],"configuration_version":"1"}' > app/google-services.json
-          fi
-
-      - name: Prepare release signing
-        id: release-signing
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.BITEREAL_RELEASE_KEYSTORE_BASE64 }}
-        run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Missing BITEREAL_RELEASE_KEYSTORE_BASE64 secret."
-            exit 1
-          fi
-
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bitereal-upload.jks"
-          echo "store_file=$RUNNER_TEMP/bitereal-upload.jks" >> "$GITHUB_OUTPUT"
-
-      - name: Build Signed Release APK
-        run: ./gradlew assembleRelease --stacktrace
-        env:
-          BITEREAL_RELEASE_STORE_FILE: ${{ steps.release-signing.outputs.store_file }}
-          BITEREAL_RELEASE_STORE_PASSWORD: ${{ secrets.BITEREAL_RELEASE_STORE_PASSWORD }}
-          BITEREAL_RELEASE_KEY_ALIAS: ${{ secrets.BITEREAL_RELEASE_KEY_ALIAS }}
-          BITEREAL_RELEASE_KEY_PASSWORD: ${{ secrets.BITEREAL_RELEASE_KEY_PASSWORD }}
-
-      - name: Upload APK to GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-
-          if [ ! -f "$APK_PATH" ]; then
-            echo "::error::Release APK not found at $APK_PATH"
-            exit 1
-          fi
-
-          gh release upload "$TAG" "$APK_PATH" --clobber
-
-      - name: Upload Release APK to Appetize
-        uses: appetizeio/github-action-appetize@v1.1.0
-        with:
-          apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
-          publicKey: ${{ secrets.APPETIZE_PUBLIC_KEY }}
-          appFile: app/build/outputs/apk/release/app-release.apk
-          platform: android
-          note: "BiteReal ${{ github.event.release.tag_name }}"
